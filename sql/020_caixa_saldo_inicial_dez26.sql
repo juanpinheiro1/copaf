@@ -26,7 +26,7 @@ end $$;
 commit;
 
 select 'ok' as migracao_020,
-  (select saldo_conta(1::smallint, date '2026-11-30')) as saldo_30_11,
-  (select sum(case sentido when 'C' then valor else -valor end) from livro_caixa where conta_id = 1 and data >= date '2026-12-01' and sentido = 'C') as creditos_dez,
+  (select sum(case sentido when 'C' then valor else -valor end) from livro_caixa where conta_id = 1 and data <= date '2026-11-30') as saldo_30_11,
+  (select sum(valor) from livro_caixa where conta_id = 1 and data >= date '2026-12-01' and sentido = 'C') as creditos_dez,
   (select sum(valor) from livro_caixa where conta_id = 1 and data >= date '2026-12-01' and sentido = 'D') as debitos_dez,
-  (select saldo_conta(1::smallint, hoje_br())) as saldo_hoje;
+  (select sum(case sentido when 'C' then valor else -valor end) from livro_caixa where conta_id = 1) as saldo_hoje;
