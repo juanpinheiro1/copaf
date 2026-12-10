@@ -86,6 +86,29 @@ alter table livro_caixa enable row level security;
 create policy autorizados_ler on livro_caixa for select to authenticated using (usuario_autorizado());
 grant select on livro_caixa to authenticated;
 
+-- impressões de recibo (a partir da segunda, sai marcado "2ª via")
+create table recibo_impressoes (
+  id          bigint generated always as identity primary key,
+  livro_id    bigint not null references livro_caixa,
+  impresso_em timestamptz not null default now(),
+  impresso_por text default lower(auth.jwt() ->> 'email')
+);
+create index on recibo_impressoes (livro_id);
+alter table recibo_impressoes enable row level security;
+create policy autorizados_ler on recibo_impressoes for select to authenticated using (usuario_autorizado());
+grant select on recibo_impressoes to authenticated;
+
+-- registra a impressão e devolve quantas vezes cada recibo já tinha sido impresso antes
+create function registrar_impressao(p_ids bigint[]) returns table (livro_id bigint, anteriores bigint)
+language plpgsql security definer set search_path = public as $$
+begin
+  if not usuario_autorizado() then raise exception 'Sem permissão.'; end if;
+  return query select l.id, (select count(*) from recibo_impressoes r where r.livro_id = l.id) from livro_caixa l where l.id = any(p_ids);
+  insert into recibo_impressoes (livro_id) select id from livro_caixa where id = any(p_ids);
+end $$;
+revoke execute on function registrar_impressao(bigint[]) from public, anon;
+grant execute on function registrar_impressao(bigint[]) to authenticated;
+
 -- ───────── 4. Fechamento diário por conta ─────────
 create table caixa_fechamentos (
   conta_id       smallint not null references contas_financeiras,
@@ -536,6 +559,9 @@ begin
   if saldo_conta(1::smallint, h) <> p.saldo_sistema - 10 then raise exception 'falha 6a'; end if;
   ok := false; begin perform lancar_livro(h, 1::smallint, 'entrada', 10, 'x'); exception when others then ok := true; end; if not ok then raise exception 'falha 6b'; end if;
   perform lancar_livro(h, 2::smallint, 'entrada', 10, 'banco segue aberto');
+
+  -- 7) impressão: 1ª via e 2ª via
+  if (select anteriores from registrar_impressao(array[r.id])) <> 0 or (select anteriores from registrar_impressao(array[r.id])) <> 1 then raise exception 'falha 7'; end if;
 
   raise exception 'TESTE OK (desfeito): %', msg || format('titulos %s, livro %s', (select count(*) from titulos), (select count(*) from livro_caixa));
 end $$;
