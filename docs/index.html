@@ -1177,15 +1177,15 @@ async function prepararComprovante(file) {
   c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
   return { blob: await new Promise(r => c.toBlob(r, 'image/jpeg', 0.72)), ext:'jpg' };
 }
-const FIN_ABAS = [['painel', 'Painel'], ['desp', 'Despesas'], ['pagar', 'Contas a pagar'], ['livro', 'Livro Caixa']];
+const FIN_ABAS = [['painel', 'Painel'], ['receitas', 'Receitas'], ['pedidos', 'Pedidos de venda'], ['desp', 'Despesas'], ['vales', 'Vales'], ['receber', 'Contas a receber'], ['pagar', 'Contas a pagar'], ['repasses', 'Repasses'], ['livro', 'Livro Caixa']];
 const FIN = { contas:[] };
 const podeCaixa = () => !!(st.perfil && st.perfil.caixa_liberado);
 const contaNome = id => (FIN.contas.find(c => c.id === id) || {}).nome || '—';
-const contasMov = () => FIN.contas.filter(c => c.ativo && c.tipo !== 'externa');   // caixa e banco
-const contasPag = () => FIN.contas.filter(c => c.ativo);                            // + "outra fonte"
+const contasMov = () => FIN.contas.filter(c => c.ativo && (c.tipo === 'caixa' || c.tipo === 'banco'));   // caixa e banco
+const contasPag = () => FIN.contas.filter(c => c.ativo && c.tipo !== 'vale');       // + "outra fonte"
 const optContas = (lista, sel) => lista.map(c => `<option value="${c.id}" ${Number(sel) === c.id ? 'selected' : ''}>${esc(c.nome)}</option>`).join('');
 const SIT = { aberto:['A pagar', ''], vencido:['Vencida', 'venc'], parcial:['Paga em parte', 'az'], pago:['Paga', 'ok'] };
-const tagSit = s => `<span class="tag ${SIT[s][1]}">${SIT[s][0]}</span>`;
+const tagSit = (s, nat = 'pagar') => `<span class="tag ${SIT[s][1]}">${nat === 'receber' ? { aberto:'A receber', vencido:'Vencida', parcial:'Recebida em parte', pago:'Recebida' }[s] : SIT[s][0]}</span>`;
 const somaV = (l, fn = x => x.valor) => l.reduce((s, x) => s + Number(fn(x) || 0), 0);
 const fimMes = mes => { const [a, m] = mes.split('-').map(Number); return `${m === 12 ? a + 1 : a}-${String(m === 12 ? 1 : m + 1).padStart(2, '0')}-01`; };
 
@@ -1219,7 +1219,7 @@ async function imprimirRecibos(ids) {
     const t = ts.find(x => x.id === l.titulo_id) || {}, f = t.funcionario_id ? st.ref.funcionarios.find(x => x.id === t.funcionario_id) : null;
     const quem = l.pessoa || (f && f.nome) || '', segunda = Number((vias.find(v => v.livro_id === l.id) || {}).anteriores) > 0;
     const valor = `<b>${brl(l.valor)} (${extenso(l.valor)})</b>`, ref = esc(l.historico), meio = [l.forma_pagamento, l.documento ? 'doc. ' + l.documento : ''].filter(Boolean).map(esc).join(' · ');
-    const recibo = ['pagamento', 'retirada', 'recebimento', 'entrada'].includes(l.tipo);
+    const recibo = ['pagamento', 'retirada', 'recebimento', 'entrada', 'vale', 'adiantamento'].includes(l.tipo);
     let texto, assina, sub;
     if (recibo && l.sentido === 'D') {
       texto = `Recebi de <b>${esc(razao)}</b>${E.cnpj ? `, CNPJ ${esc(E.cnpj)},` : ''} a importância de ${valor}, referente a ${ref}.`;
@@ -1250,8 +1250,8 @@ async function telaDesp() {
   st.fin = st.fin || 'painel';
   FIN.contas = await q(sb.from('contas_financeiras').select('*').order('ordem'));
   const sub = `<div class="card row" style="align-items:center">${FIN_ABAS.map(([k, l]) => `<button class="b ${st.fin === k ? '' : 'sec'}" data-fin="${k}">${l}</button>`).join('')}
-    <span class="mut" style="font-size:12px">Receitas (pedidos de venda e contas a receber) e Vales chegam nas próximas etapas.</span></div>`;
-  await ({ painel:finPainel, desp:finDespesas, pagar:finPagar, livro:finLivro })[st.fin](sub);
+</div>`;
+  await ({ painel:finPainel, receitas:finReceitas, pedidos:finPedidos, desp:finDespesas, vales:finVales, receber:s => finPagar(s, 'receber'), pagar:finPagar, repasses:finRepasses, livro:finLivro })[st.fin](sub);
   const h = main.onclick;
   main.onclick = e => { if (e.target.dataset && e.target.dataset.fin) { st.fin = e.target.dataset.fin; render(); return; } return h && h(e); };
 }
@@ -1264,6 +1264,8 @@ async function finPainel(sub) {
     q(sb.from('livro_caixa').select('*').order('id', { ascending:false }).limit(12)),
     q(sb.from('caixa_fechamentos').select('conta_id,data').order('data', { ascending:false })),
     ...cm.map(c => q(sb.rpc('saldo_conta', { p_conta:c.id, p_ate:h })))]);
+  const [recA, valA, repA] = await Promise.all([q(sb.from('v_titulos').select('saldo,vencimento').eq('natureza', 'receber').neq('situacao', 'pago')),
+    q(sb.from('v_vales').select('saldo').eq('situacao', 'aberto')), q(sb.from('v_repasse_saldo').select('a_repassar').gt('a_repassar', 0))]);
   const venc = abertos.filter(t => t.vencimento < h), hojeT = abertos.filter(t => t.vencimento === h), sete = abertos.filter(t => t.vencimento > h && t.vencimento <= somaDias(h, 7));
   const diar = abertos.filter(t => t.origem === 'diaria'), fAte = id => (fechs.find(f => f.conta_id === id) || {}).data;
   const linhaT = t => `<tr><td>${dataBR(t.vencimento)}</td><td>${t.origem === 'diaria' ? 'Diária' : 'Despesa'}</td><td>${esc(t.pessoa)}</td><td style="white-space:normal">${esc(t.descricao)}${t.parcelas > 1 ? ` (${t.parcela}/${t.parcelas})` : ''}</td><td class="n">${brl(t.saldo)}</td><td>${tagSit(t.situacao)}</td></tr>`;
@@ -1274,7 +1276,12 @@ async function finPainel(sub) {
       <div class="kpi"><small>Vencem hoje (${hojeT.length})</small><b>${brl(somaV(hojeT, t => t.saldo))}</b></div>
       <div class="kpi"><small>Próximos 7 dias (${sete.length})</small><b>${brl(somaV(sete, t => t.saldo))}</b></div>
       <div class="kpi"><small>Diárias a pagar (${diar.length})</small><b>${brl(somaV(diar, t => t.saldo))}</b></div>
-      <div class="kpi"><small>Total a pagar (${abertos.length})</small><b>${brl(somaV(abertos, t => t.saldo))}</b></div></div></div>
+      <div class="kpi"><small>Total a pagar (${abertos.length})</small><b>${brl(somaV(abertos, t => t.saldo))}</b></div></div>
+      <div class="kpis" style="margin-top:10px">
+      <div class="kpi"><small>A receber (${recA.length})</small><b>${brl(somaV(recA, t => t.saldo))}</b></div>
+      <div class="kpi"><small>A receber vencido (${recA.filter(t => t.vencimento < h).length})</small><b>${brl(somaV(recA.filter(t => t.vencimento < h), t => t.saldo))}</b></div>
+      <div class="kpi"><small>Vales em aberto (${valA.length})</small><b>${brl(somaV(valA, v => v.saldo))}</b></div>
+      <div class="kpi"><small>A repassar aos cooperados</small><b>${brl(somaV(repA, r => r.a_repassar))}</b></div></div></div>
     <div class="card"><h2>Vencidas e vencendo hoje</h2><div class="scroll"><table><tr><th>Vencimento</th><th>Origem</th><th>Para</th><th>Descrição</th><th class="n">A pagar</th><th>Situação</th></tr>
       ${urg.slice(0, 15).map(linhaT).join('') || '<tr><td colspan="6" class="mut">Nada vencido nem vencendo hoje.</td></tr>'}</table></div>
       ${urg.length ? `<p style="margin:10px 0 0"><button class="b" data-fin="pagar">Ir para Contas a pagar</button></p>` : ''}</div>
@@ -1293,6 +1300,7 @@ async function finDespesas(sub) {
     q(sb.from('competencias').select('fechada').eq('competencia', ini).maybeSingle()),
     q(sb.from('v_despesa_mes').select('valor,rateia').eq('competencia', ini))]);
   const tits = desp.length ? await q(sb.from('v_titulos').select('*').in('despesa_id', desp.map(x => x.id)).order('parcela')) : [];
+  const valesAb = await q(sb.from('v_vales').select('id,pessoa,finalidade,saldo').eq('situacao', 'aberto').order('id'));
   const fechado = !!(comp && comp.fechada), cat = id => cats.find(c => c.id === id) || {}, podeCx = podeCaixa();
   const tDe = id => tits.filter(t => t.despesa_id === id), pagoDe = id => somaV(tDe(id), t => t.pago);
   const eD = st.despEdit ? desp.find(x => x.id === st.despEdit) : null; if (st.despEdit && !eD) st.despEdit = null;
@@ -1335,7 +1343,8 @@ async function finDespesas(sub) {
         ${eDpago ? `<p class="mut" style="margin:12px 0 0">Esta despesa já tem pagamento no Livro Caixa: aqui só se alteram os dados descritivos. Para mudar valor ou pagamento, estorne o pagamento no Livro Caixa.</p>` : `
         <div style="border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin-top:12px"><b>Pagamento</b>
           <div class="row" style="margin-top:8px">
-            <label>Como <select name="modo"><option value="agora">Pago agora</option><option value="prazo">A prazo (conta a pagar)</option></select></label>
+            <label>Como <select name="modo"><option value="agora">Pago agora</option><option value="prazo">A prazo (conta a pagar)</option>${valesAb.length ? '<option value="vale">Pago com dinheiro de um vale</option>' : ''}</select></label>
+            <label data-m="vale" hidden>Vale <select name="vale">${valesAb.map(v => `<option value="${v.id}">nº ${v.id} · ${esc(v.pessoa)} · saldo ${brl(v.saldo)}</option>`).join('')}</select></label>
             <label data-m="agora">Pago com <select name="conta">${optContas(contasPag(), 1)}</select></label>
             <label data-m="agora">Forma <select name="forma_pagamento"><option value=""></option>${FORMAS.map(x => `<option ${selD('forma_pagamento', x)} ${!eD && x === 'Dinheiro' ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
             <label data-m="prazo" hidden>1º vencimento <input name="vencimento" type="date" value="${somaDias(dataPad, 30)}"></label>
@@ -1378,6 +1387,7 @@ async function finDespesas(sub) {
         valor:Number(el.valor.value), competencia:el.competencia.value + '-01', meses_rateio:Number(el.meses_rateio.value),
         forma_pagamento:(el.forma_pagamento && el.forma_pagamento.value) || (eD && eD.forma_pagamento) || null, documento:el.documento.value.trim() || null, comprovante_path:caminho };
       const pag = modo ? (modo.value === 'agora' ? { modo:'agora', conta:Number(el.conta.value), forma:el.forma_pagamento.value || null, data_pagamento:el.data.value }
+                        : modo.value === 'vale' ? { modo:'vale', vale:Number(el.vale.value), data_pagamento:el.data.value }
                                               : { modo:'prazo', vencimento:el.vencimento.value, parcelas:Number(el.parcelas.value) }) : {};
       msg.textContent = 'Salvando...';
       const id = await q(sb.rpc('salvar_despesa', { p_id:eD ? eD.id : null, p_d:d, p_pag:pag }));
@@ -1412,42 +1422,47 @@ async function finDespesas(sub) {
 }
 async function reciboDaDespesa(id) {
   const ts = await q(sb.from('titulos').select('id').eq('despesa_id', id));
-  const ls = ts.length ? await q(sb.from('livro_caixa').select('id,tipo').in('titulo_id', ts.map(t => t.id)).neq('tipo', 'estorno')) : [];
-  if (!ls.length) return alert('Esta despesa ainda não tem pagamento registrado.');
+  const ls = ts.length ? await q(sb.from('livro_caixa').select('id,tipo').in('titulo_id', ts.map(t => t.id)).neq('tipo', 'estorno').neq('conta_id', 4)) : [];
+  if (!ls.length) return alert('Esta despesa não tem recibo de pagamento (ainda não foi paga, ou foi paga com o dinheiro de um vale).');
   await imprimirRecibos(ls.map(l => l.id));
 }
 
 // ───── Contas a pagar ─────
-async function finPagar(sub) {
-  const f = st.pagF = st.pagF || { sit:'abertas', origem:'', mes:hoje().slice(0, 7) }, h = hoje();
-  let qy = sb.from('v_titulos').select('*').eq('natureza', 'pagar');
+async function finPagar(sub, nat = 'pagar') {
+  const R = nat === 'receber', kF = R ? 'recF' : 'pagF', kS = R ? 'recSel' : 'pagSel';
+  const L = R ? { verbo:'Receber', data:'Data do recebimento', com:'Entrou em', sel:'Receber selecionadas', quem:'Cliente', pago:'Recebido', falta:'A receber', pagas:'Recebidas no mês',
+                  origens:{ '':'Receitas e pedidos', receita:'Só receitas avulsas', pedido:'Só pedidos de venda' }, nota:'Marque as contas na lista abaixo. Cada recebimento entra no Livro Caixa com o seu nº de recibo.' }
+              : { verbo:'Pagar', data:'Data do pagamento', com:'Pago com', sel:'Pagar selecionadas', quem:'Para', pago:'Pago', falta:'A pagar', pagas:'Pagas no mês',
+                  origens:{ '':'Todas as origens', despesa:'Só despesas', diaria:'Só diárias', repasse:'Só repasses' }, nota:'Marque as contas na lista abaixo. Cada pagamento entra no Livro Caixa com o seu nº de recibo. Diárias saem com um recibo por diarista, para colher a assinatura.' };
+  const f = st[kF] = st[kF] || { sit:'abertas', origem:'', mes:hoje().slice(0, 7) }, h = hoje();
+  let qy = sb.from('v_titulos').select('*').eq('natureza', nat);
   if (f.sit === 'abertas') qy = qy.neq('situacao', 'pago');
   else if (f.sit === 'vencidas') qy = qy.eq('situacao', 'vencido');
   else { qy = qy.gte('vencimento', f.mes + '-01').lt('vencimento', fimMes(f.mes)); if (f.sit === 'pagas') qy = qy.eq('situacao', 'pago'); }
   if (f.origem) qy = qy.eq('origem', f.origem);
   const ts = await q(qy.order('vencimento').order('id'));
-  const sel = st.pagSel = new Set([...(st.pagSel || [])].filter(id => ts.some(t => t.id === id && t.situacao !== 'pago')));
+  const sel = st[kS] = new Set([...(st[kS] || [])].filter(id => ts.some(t => t.id === id && t.situacao !== 'pago')));
   const abertas = ts.filter(t => t.situacao !== 'pago');
   main.innerHTML = sub + `<div class="card row">
-      <label>Mostrar <select id="pSit">${Object.entries({ abertas:'Em aberto (todas)', vencidas:'Só vencidas', pagas:'Pagas no mês', todas:'Todas do mês' }).map(([k, l]) => `<option value="${k}" ${f.sit === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-      <label>Origem <select id="pOri"><option value="">Despesas e diárias</option><option value="despesa" ${f.origem === 'despesa' ? 'selected' : ''}>Só despesas</option><option value="diaria" ${f.origem === 'diaria' ? 'selected' : ''}>Só diárias</option></select></label>
+      <label>Mostrar <select id="pSit">${Object.entries({ abertas:'Em aberto (todas)', vencidas:'Só vencidas', pagas:L.pagas, todas:'Todas do mês' }).map(([k, l]) => `<option value="${k}" ${f.sit === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label>Origem <select id="pOri">${Object.entries(L.origens).map(([k, l]) => `<option value="${k}" ${f.origem === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       ${['pagas', 'todas'].includes(f.sit) ? `<label>Mês do vencimento <input type="month" id="pMes" value="${f.mes}"></label>` : ''}
       ${abertas.length ? `<button class="b sec" id="bSelHoje">Selecionar as que vencem até hoje</button><button class="b sec" id="bSelNada">Limpar seleção</button>` : ''}</div>
-    <div class="card" id="cPag"><h2>Pagar <span id="pResumo" class="mut" style="font-weight:400"></span></h2>
+    <div class="card" id="cPag"><h2>${L.verbo} <span id="pResumo" class="mut" style="font-weight:400"></span></h2>
       <form id="fPag" class="row">
-        <label>Data do pagamento <input name="data" type="date" required value="${h}" max="${h}"></label>
-        <label>Pago com <select name="conta">${optContas(contasPag(), 1)}</select></label>
+        <label>${L.data} <input name="data" type="date" required value="${h}" max="${h}"></label>
+        <label>${L.com} <select name="conta">${optContas(contasPag(), 1)}</select></label>
         <label>Forma <select name="forma"><option value=""></option>${FORMAS.map(x => `<option ${x === 'Dinheiro' ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
-        <label>Valor (só para pagar uma conta em parte) <input name="valor" type="number" step="0.01" min="0.01" placeholder="saldo total" disabled></label>
+        <label>Valor (só para ${R ? 'receber' : 'pagar'} uma conta em parte) <input name="valor" type="number" step="0.01" min="0.01" placeholder="saldo total" disabled></label>
         <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" name="recibo" checked> Imprimir recibos</label>
-        <button class="b" id="bPagar" disabled>Pagar selecionadas</button></form>
-      <p class="mut" style="margin:8px 0 0">Marque as contas na lista abaixo. Cada pagamento entra no Livro Caixa com o seu nº de recibo. Diárias saem com um recibo por diarista, para colher a assinatura.</p></div>
+        <button class="b" id="bPagar" disabled>${L.sel}</button></form>
+      <p class="mut" style="margin:8px 0 0">${L.nota}</p></div>
     <div class="card"><div class="scroll"><table>
-      <tr><th></th><th>Vencimento</th><th>Origem</th><th>Para</th><th>Descrição</th><th class="n">Valor</th><th class="n">Pago</th><th class="n">A pagar</th><th>Situação</th><th></th></tr>
+      <tr><th></th><th>Vencimento</th><th>Origem</th><th>${L.quem}</th><th>Descrição</th><th class="n">Valor</th><th class="n">${L.pago}</th><th class="n">${L.falta}</th><th>Situação</th><th></th></tr>
       ${ts.map(t => `<tr><td>${t.situacao === 'pago' ? '' : `<input type="checkbox" data-sel="${t.id}" ${sel.has(t.id) ? 'checked' : ''}>`}</td><td>${dataBR(t.vencimento)}</td>
-        <td><span class="tag ${t.origem === 'diaria' ? 'az' : ''}">${t.origem === 'diaria' ? 'Diária' : 'Despesa'}</span></td><td>${esc(t.pessoa)}</td>
+        <td><span class="tag ${t.origem === 'diaria' || t.origem === 'pedido' ? 'az' : ''}">${ORIG[t.origem]}</span></td><td>${esc(t.pessoa)}</td>
         <td style="white-space:normal">${esc(t.descricao)}${t.parcelas > 1 ? ` <small class="mut">(parcela ${t.parcela}/${t.parcelas})</small>` : ''}</td>
-        <td class="n">${brl(t.valor)}</td><td class="n">${Number(t.pago) ? brl(t.pago) : ''}</td><td class="n"><b>${Number(t.saldo) > 0 ? brl(t.saldo) : ''}</b></td><td>${tagSit(t.situacao)}${t.contas ? `<br><small class="mut">${esc(t.contas)}</small>` : ''}</td>
+        <td class="n">${brl(t.valor)}</td><td class="n">${Number(t.pago) ? brl(t.pago) : ''}</td><td class="n"><b>${Number(t.saldo) > 0 ? brl(t.saldo) : ''}</b></td><td>${tagSit(t.situacao, nat)}${t.contas ? `<br><small class="mut">${esc(t.contas)}</small>` : ''}</td>
         <td>${Number(t.pago) ? `<button class="lnk" data-rectit="${t.id}">recibo</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="10" class="mut">Nenhuma conta nesta seleção.</td></tr>'}
       ${ts.length ? `<tr class="tot"><td colspan="5"><b>Total (${ts.length})</b></td><td class="n"><b>${brl(somaV(ts))}</b></td><td class="n"><b>${brl(somaV(ts, t => t.pago))}</b></td><td class="n"><b>${brl(somaV(ts, t => Math.max(t.saldo, 0)))}</b></td><td colspan="2"></td></tr>` : ''}</table></div></div>`;
   const fP = $('#fPag'), atualiza = () => {
@@ -1465,7 +1480,7 @@ async function finPagar(sub) {
   fP.onsubmit = async e => { e.preventDefault(); try {
     const el = fP.elements, lista = ts.filter(t => sel.has(t.id)), parcial = el.valor.value ? Number(el.valor.value) : null;
     const tot = parcial ?? somaV(lista, t => t.saldo), conta = Number(el.conta.value);
-    if (!confirm(`Pagar ${lista.length} conta(s), total de ${brl(tot)}, em ${dataBR(el.data.value)}, com ${contaNome(conta)}?`)) return;
+    if (!confirm(`${L.verbo} ${lista.length} conta(s), total de ${brl(tot)}, em ${dataBR(el.data.value)}, ${R ? 'entrando em' : 'com'} ${contaNome(conta)}?`)) return;
     const r = await q(sb.rpc('pagar_titulos', { p_ids:lista.map(t => t.id), p_data:el.data.value, p_conta:conta, p_forma:el.forma.value || null, p_valor:parcial }));
     sel.clear(); const querRec = el.recibo.checked; await render();
     if (querRec) await imprimirRecibos(r.map(x => x.id));
@@ -1475,11 +1490,420 @@ async function finPagar(sub) {
   } catch (er) { falha(er); } };
 }
 
+// ───── Ajudantes das etapas 2 e 3 ─────
+const ORIG = { despesa:'Despesa', diaria:'Diária', repasse:'Repasse', receita:'Receita', pedido:'Pedido de venda' };
+const optClientes = (sel, vazio = '') => `<option value="">${vazio}</option>${(FIN.clientes || []).filter(c => c.ativo || c.id === Number(sel)).map(c => `<option value="${c.id}" ${Number(sel) === c.id ? 'selected' : ''}>${esc(c.nome)}</option>`).join('')}<option value="novo">＋ cadastrar novo cliente</option>`;
+async function carregarClientes() { FIN.clientes = await q(sb.from('clientes').select('*').order('nome')); }
+// opção "＋ cadastrar novo cliente" num select de clientes
+function ligarNovoCliente(sel) {
+  if (!sel) return;
+  sel.addEventListener('change', async () => {
+    if (sel.value !== 'novo') return;
+    const nome = (prompt('Nome do novo cliente:') || '').trim(); if (!nome) { sel.value = ''; return; }
+    const tel = (prompt('Telefone (opcional):') || '').trim();
+    try { const r = await q(sb.from('clientes').insert({ nome, telefone:tel || null }).select().single()); await carregarClientes();
+      sel.innerHTML = optClientes(r.id); sel.value = String(r.id);
+    } catch (er) { sel.value = ''; falha(/duplicate|unique/i.test(er.message) ? new Error('Já existe um cliente com esse nome.') : er); }
+  });
+}
+// bloco "recebido agora / a prazo" (receitas e pedidos)
+const blocoRecebimento = (dataPad) => `<div style="border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin-top:12px"><b>Recebimento</b>
+  <div class="row" style="margin-top:8px">
+    <label>Como <select name="modo"><option value="agora">Recebido agora</option><option value="prazo">A prazo (conta a receber)</option></select></label>
+    <label data-m="agora">Entrou em <select name="conta">${optContas(contasPag(), 1)}</select></label>
+    <label data-m="agora">Forma <select name="forma"><option value=""></option>${FORMAS.map(x => `<option ${x === 'Dinheiro' ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
+    <label data-m="prazo" hidden>1º vencimento <input name="vencimento" type="date" value="${somaDias(dataPad, 7)}"></label>
+    <label data-m="prazo" hidden>Parcelas <select name="parcelas">${[1, 2, 3, 4, 5, 6].map(n => `<option value="${n}">${n === 1 ? 'à vista (1)' : n + ' parcelas mensais'}</option>`).join('')}</select></label>
+    <label data-m="agora" style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" name="recibo" checked> Imprimir recibo</label></div></div>`;
+function ligarModo(form) {
+  const modo = form.elements.modo; if (!modo) return;
+  const ver = () => form.querySelectorAll('[data-m]').forEach(el => { el.hidden = el.dataset.m !== modo.value; });
+  modo.addEventListener('change', ver); ver();
+}
+const lerRecebimento = (el, data) => el.modo.value === 'agora'
+  ? { modo:'agora', conta:Number(el.conta.value), forma:el.forma.value || null, data_pagamento:data }
+  : { modo:'prazo', vencimento:el.vencimento.value, parcelas:Number(el.parcelas.value) };
+const diasDesde = d => Math.max(0, Math.round((new Date(hoje()) - new Date(d)) / 864e5));
+
+// ───── Vales ─────
+async function finVales(sub) {
+  const f = st.valF = st.valF || { ver:'abertos', mes:hoje().slice(0, 7) }, h = hoje(), podeCx = podeCaixa();
+  let qy = sb.from('v_vales').select('*');
+  qy = f.ver === 'abertos' ? qy.eq('situacao', 'aberto') : qy.gte('data', f.mes + '-01').lt('data', fimMes(f.mes));
+  const [vales, cats] = await Promise.all([q(qy.order('id', { ascending:false })), q(sb.from('despesa_categorias').select('*').eq('ativo', true).order('nome'))]);
+  const sel = st.valeSel ? (vales.find(v => v.id === st.valeSel) || (await q(sb.from('v_vales').select('*').eq('id', st.valeSel)))[0]) : null;
+  let comp = [];
+  if (sel) {
+    const ls = await q(sb.from('livro_caixa').select('*').eq('vale_id', sel.id).order('id'));
+    const tids = [...new Set(ls.map(l => l.titulo_id).filter(Boolean))];
+    const ts = tids.length ? await q(sb.from('titulos').select('id,despesa_id').in('id', tids)) : [];
+    const ds = ts.length ? await q(sb.from('despesas').select('id,data,descricao,fornecedor,documento,comprovante_path,categoria_id').in('id', ts.map(t => t.despesa_id))) : [];
+    const est = new Set(ls.filter(l => l.estorno_de).map(l => l.estorno_de));
+    comp = ls.map(l => ({ ...l, estornado:est.has(l.id), desp:ds.find(d => d.id === (ts.find(t => t.id === l.titulo_id) || {}).despesa_id) }));
+  }
+  const funcs = ativos('funcionarios'), abertos = vales.filter(v => v.situacao === 'aberto');
+  const SV = { aberto:['Em aberto', ''], prestado:['Prestado', 'ok'], estornado:['Estornado', 'venc'] };
+  main.innerHTML = sub + `<div class="card"><h2>Novo vale</h2>
+      <form id="fVale" class="row">
+        <label>Data <input name="data" type="date" required value="${h}" max="${h}"></label>
+        <label>Para <select name="funcionario_id"><option value="">outra pessoa (digitar o nome)</option>${funcs.map(x => `<option value="${x.id}">${esc(x.nome)}</option>`).join('')}</select></label>
+        <label data-outra>Nome <input name="pessoa" placeholder="quem levou o dinheiro"></label>
+        <label>Finalidade <input name="finalidade" required placeholder="ex.: compra de material, gasolina" style="min-width:240px"></label>
+        <label>Valor (R$) <input name="valor" type="number" step="0.01" min="0.01" required></label>
+        <label>Sai de <select name="conta">${optContas(contasMov(), 1)}</select></label>
+        <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" name="recibo" checked> Imprimir recibo</label>
+        <button class="b">Entregar o vale</button></form>
+      <p class="mut" style="margin:8px 0 0">O vale tira o dinheiro do caixa e deixa em nome da pessoa até a prestação de contas. Na volta, cada nota vira uma despesa paga pelo vale e o troco volta ao caixa. Adiantamento de salário não é vale: lance em Livro Caixa, tipo "Adiantamento salarial".</p></div>
+    ${sel ? `<div class="card" id="cPrest"><h2>Prestação de contas · Vale nº ${sel.id} · ${esc(sel.pessoa)}</h2>
+      <p style="margin-top:0">${esc(sel.finalidade)} · entregue em ${dataBR(sel.data)} · <span class="tag ${SV[sel.situacao][1]}">${SV[sel.situacao][0]}</span></p>
+      <div class="kpis"><div class="kpi"><small>Entregue</small><b>${brl(sel.entregue)}</b></div><div class="kpi"><small>Comprovado em notas</small><b>${brl(sel.comprovado)}</b></div>
+        <div class="kpi"><small>Troco devolvido</small><b>${brl(sel.devolvido)}</b></div><div class="kpi big"><small>Ainda com a pessoa</small><b>${brl(sel.saldo)}</b></div></div>
+      <h3 style="margin:14px 0 6px">Movimentos do vale</h3><div class="scroll"><table><tr><th>Data</th><th>Recibo</th><th>Movimento</th><th>Fornecedor · doc.</th><th class="n">Valor</th><th></th></tr>
+        ${comp.filter(l => l.conta_id === 4).map(l => `<tr style="${l.estornado ? 'opacity:.55' : ''}"><td>${dataBR(l.data)}</td><td>${l.recibo}</td>
+          <td style="white-space:normal">${l.tipo === 'pagamento' ? '<span class="tag">nota</span> ' : l.tipo === 'estorno' ? '<span class="tag venc">estorno</span> ' : ''}${esc(l.desp ? l.desp.descricao : l.historico)}${l.estornado ? ' <span class="tag">estornado</span>' : ''}</td>
+          <td>${esc(l.desp ? [l.desp.fornecedor, l.desp.documento].filter(Boolean).join(' · ') : '')}</td>
+          <td class="n">${l.sentido === 'C' ? '' : '−'}${brl(l.valor)}</td>
+          <td>${l.desp && l.desp.comprovante_path ? `<button class="lnk" data-verc="${esc(l.desp.comprovante_path)}">comprovante</button>` : ''}</td></tr>`).join('')}</table></div>
+      ${sel.situacao === 'estornado' ? '' : `
+      <h3 style="margin:16px 0 6px">Lançar nota da prestação</h3>
+      <form id="fNota"><div class="grid">
+        <label>Data da nota <input name="data" type="date" required value="${h}" max="${h}"></label>
+        <label>Categoria <select name="categoria_id" required><option value=""></option>${cats.map(c => `<option value="${c.id}">${esc(c.nome)}</option>`).join('')}</select></label>
+        <label>Descrição <input name="descricao" required placeholder="o que foi comprado"></label>
+        <label>Fornecedor <input name="fornecedor"></label>
+        <label>Valor (R$) <input name="valor" type="number" step="0.01" min="0.01" required></label>
+        <label>Nº da nota <input name="documento"></label>
+        <label>Foto da nota <input name="arquivo" type="file" accept="image/*,application/pdf"></label></div>
+        <p style="margin:10px 0 0"><button class="b">Lançar nota</button> <span class="mut" id="nMsg"></span></p></form>
+      <div class="row" style="margin-top:14px;gap:24px">
+        <form id="fTroco" class="row"><label>Troco devolvido (R$) <input name="valor" type="number" step="0.01" min="0.01" max="${Math.max(sel.saldo, 0)}" value="${sel.saldo > 0 ? Number(sel.saldo).toFixed(2) : ''}" required></label>
+          <label>Volta para <select name="conta">${optContas(contasMov(), 1)}</select></label><button class="b sec" ${sel.saldo > 0 ? '' : 'disabled'}>Receber o troco</button></form>
+        <form id="fCompl" class="row"><label>Gastou mais: complementar (R$) <input name="valor" type="number" step="0.01" min="0.01" required></label>
+          <label>Sai de <select name="conta">${optContas(contasMov(), 1)}</select></label><button class="b sec">Pagar o complemento</button></form></div>
+      <p class="mut" style="margin:8px 0 0">Nota maior que o saldo do vale: primeiro pague o complemento à pessoa, depois lance a nota. O vale fica "Prestado" quando o saldo chega a zero.</p>`}
+      <p style="margin:12px 0 0"><button class="b sec" id="bFechaPrest">Fechar a prestação</button></p></div>` : ''}
+    <div class="card"><div class="row" style="align-items:flex-end">
+        <label>Mostrar <select id="vVer"><option value="abertos" ${f.ver === 'abertos' ? 'selected' : ''}>Vales em aberto</option><option value="mes" ${f.ver === 'mes' ? 'selected' : ''}>Todos os vales do mês</option></select></label>
+        ${f.ver === 'mes' ? `<label>Mês <input type="month" id="vMes" value="${f.mes}"></label>` : ''}
+        <span class="mut">${abertos.length} vale(s) em aberto nesta lista, ${brl(somaV(abertos, v => v.saldo))} com as pessoas</span></div>
+      <div class="scroll" style="margin-top:10px"><table><tr><th>Nº</th><th>Data</th><th>Pessoa</th><th>Finalidade</th><th class="n">Entregue</th><th class="n">Notas</th><th class="n">Troco</th><th class="n">Com a pessoa</th><th class="n">Dias</th><th>Situação</th><th></th></tr>
+        ${vales.map(v => `<tr><td>${v.id}</td><td>${dataBR(v.data)}</td><td>${esc(v.pessoa)}</td><td style="white-space:normal">${esc(v.finalidade)}</td>
+          <td class="n">${brl(v.entregue)}</td><td class="n">${Number(v.comprovado) ? brl(v.comprovado) : ''}</td><td class="n">${Number(v.devolvido) ? brl(v.devolvido) : ''}</td><td class="n"><b>${Number(v.saldo) ? brl(v.saldo) : ''}</b></td>
+          <td class="n">${v.situacao === 'aberto' ? `<span class="tag ${diasDesde(v.data) > 3 ? 'venc' : ''}">${diasDesde(v.data)}</span>` : ''}</td>
+          <td><span class="tag ${SV[v.situacao][1]}">${SV[v.situacao][0]}</span></td>
+          <td style="white-space:nowrap"><button class="lnk" data-prest="${v.id}">${v.situacao === 'aberto' ? 'prestar contas' : 'ver'}</button> <button class="lnk" data-recvale="${v.id}">recibos</button></td></tr>`).join('') || '<tr><td colspan="11" class="mut">Nenhum vale nesta lista.</td></tr>'}</table></div></div>`;
+
+  const fV = $('#fVale'), outra = fV.querySelector('[data-outra]');
+  fV.elements.funcionario_id.onchange = () => { outra.hidden = !!fV.elements.funcionario_id.value; }; outra.hidden = false;
+  fV.onsubmit = async e => { e.preventDefault(); try {
+    const el = fV.elements, v = Number(el.valor.value), quem = el.funcionario_id.value ? el.funcionario_id.selectedOptions[0].textContent : el.pessoa.value.trim();
+    if (!quem) return alert('Informe para quem é o vale.');
+    if (!confirm(`Entregar vale de ${brl(v)} para ${quem}, saindo de ${contaNome(Number(el.conta.value))}?`)) return;
+    const r = await q(sb.rpc('abrir_vale', { p_data:el.data.value, p_conta:Number(el.conta.value), p_funcionario:el.funcionario_id.value ? Number(el.funcionario_id.value) : null, p_pessoa:el.funcionario_id.value ? null : quem, p_finalidade:el.finalidade.value.trim(), p_valor:v }));
+    const querRec = el.recibo.checked; st.valeSel = r.vale_id; await render(); if (querRec) await imprimirRecibos([r.id]);
+  } catch (er) { falha(er); } };
+  $('#vVer').onchange = e => { f.ver = e.target.value; render(); };
+  const vm = $('#vMes'); if (vm) vm.onchange = e => { f.mes = e.target.value; render(); };
+  const fN = $('#fNota');
+  if (fN) fN.onsubmit = async e => { e.preventDefault(); const msg = $('#nMsg'); try {
+    const el = fN.elements, arq = el.arquivo.files[0]; let caminho = null;
+    if (arq) { msg.textContent = 'Enviando a foto...'; const p = await prepararComprovante(arq);
+      caminho = `${el.data.value.slice(0, 7)}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${p.ext}`;
+      const up = await sb.storage.from('comprovantes').upload(caminho, p.blob, { contentType: p.ext === 'jpg' ? 'image/jpeg' : arq.type || 'application/octet-stream' });
+      if (up.error) throw new Error('Não foi possível enviar a foto: ' + up.error.message); }
+    msg.textContent = 'Salvando...';
+    await q(sb.rpc('salvar_despesa', { p_id:null, p_d:{ data:el.data.value, categoria_id:Number(el.categoria_id.value), descricao:el.descricao.value.trim(), fornecedor:el.fornecedor.value.trim() || null,
+      valor:Number(el.valor.value), competencia:el.data.value.slice(0, 7) + '-01', meses_rateio:1, documento:el.documento.value.trim() || null, comprovante_path:caminho },
+      p_pag:{ modo:'vale', vale:sel.id, data_pagamento:el.data.value } }));
+    render();
+  } catch (er) { msg.textContent = ''; falha(er); } };
+  const fT = $('#fTroco');
+  if (fT) fT.onsubmit = async e => { e.preventDefault(); try {
+    const r = await q(sb.rpc('devolver_vale', { p_vale:sel.id, p_data:h, p_conta:Number(fT.elements.conta.value), p_valor:Number(fT.elements.valor.value) }));
+    await render(); await imprimirRecibos([r.id]); } catch (er) { falha(er); } };
+  const fC = $('#fCompl');
+  if (fC) fC.onsubmit = async e => { e.preventDefault(); try {
+    if (!confirm(`Pagar ${brl(Number(fC.elements.valor.value))} a mais para ${sel.pessoa} no vale nº ${sel.id}?`)) return;
+    const r = await q(sb.rpc('complementar_vale', { p_vale:sel.id, p_data:h, p_conta:Number(fC.elements.conta.value), p_valor:Number(fC.elements.valor.value) }));
+    await render(); await imprimirRecibos([r.id]); } catch (er) { falha(er); } };
+  main.onchange = null;
+  main.onclick = async e => { const t = e.target; try {
+    if (t.dataset.prest) { st.valeSel = Number(t.dataset.prest); await render(); const c = $('#cPrest'); if (c) c.scrollIntoView({ behavior:'smooth' }); }
+    if (t.id === 'bFechaPrest') { st.valeSel = null; render(); }
+    if (t.dataset.verc) { const r = await sb.storage.from('comprovantes').createSignedUrl(t.dataset.verc, 300); if (r.error) throw new Error(r.error.message); window.open(r.data.signedUrl, '_blank'); }
+    if (t.dataset.recvale) { const ls = await q(sb.from('livro_caixa').select('id').eq('vale_id', t.dataset.recvale).neq('conta_id', 4).neq('tipo', 'estorno')); await imprimirRecibos(ls.map(x => x.id)); }
+  } catch (er) { falha(er); } };
+}
+
+// ───── Receitas avulsas (e cadastro de clientes) ─────
+async function finReceitas(sub) {
+  const mes = st.recMes = st.recMes || hoje().slice(0, 7), ini = mes + '-01', fim = fimMes(mes), [a, m] = mes.split('-').map(Number), h = hoje(), podeCx = podeCaixa();
+  const [cats, recs, peds, descs] = await Promise.all([
+    q(sb.from('receita_categorias').select('*').order('nome')),
+    q(sb.from('receitas').select('*').gte('data', ini).lt('data', fim).order('data', { ascending:false }).order('id', { ascending:false })),
+    q(sb.from('pedidos').select('id,valor_total').eq('situacao', 'ativo').gte('data', ini).lt('data', fim)),
+    q(sb.from('repasses').select('id,descontos').eq('situacao', 'ativo').gte('data', ini).lt('data', fim)), carregarClientes()]);
+  const tits = recs.length ? await q(sb.from('v_titulos').select('*').in('receita_id', recs.map(x => x.id)).order('parcela')) : [];
+  const tDe = id => tits.filter(t => t.receita_id === id), cat = id => cats.find(c => c.id === id) || {};
+  const total = somaV(recs), receb = somaV(recs, x => Math.min(somaV(tDe(x.id), t => t.pago), Number(x.valor)));
+  const situ = x => { const t = tDe(x.id), pago = somaV(t, y => y.pago); if (pago >= Number(x.valor) - 0.004) return `<span class="tag ok">Recebida</span><br><small class="mut">${esc([...new Set(t.map(y => y.contas).filter(Boolean))].join(', '))}</small>`;
+    const p = t.filter(y => y.situacao !== 'pago').sort((u, v) => u.vencimento < v.vencimento ? -1 : 1)[0]; return p ? `${tagSit(p.situacao, 'receber')}<br><small class="mut">venc. ${dataBR(p.vencimento)}</small>` : ''; };
+  const dataPad = h >= ini && h < fim ? h : ini;
+  main.innerHTML = sub + `<div class="card row"><label>Mês <input type="month" id="rMes" value="${mes}"></label></div>
+    <div class="card"><div class="kpis">
+      <div class="kpi"><small>Receitas avulsas do mês</small><b>${brl(total)}</b></div><div class="kpi"><small>Já recebidas</small><b>${brl(receb)}</b></div>
+      <div class="kpi"><small>A receber</small><b>${brl(total - receb)}</b></div>
+      <div class="kpi"><small>Pedidos de venda do mês (${peds.length})</small><b>${brl(somaV(peds, p => p.valor_total))}</b></div>
+      <div class="kpi"><small>Descontos em repasses do mês</small><b>${brl(somaV(descs, r => r.descontos))}</b></div></div></div>
+    <div class="card"><h2>Nova receita</h2>
+      <form id="fRec"><div class="grid">
+        <label>Data <input name="data" type="date" required value="${dataPad}" max="${h}"></label>
+        <label>Categoria <select name="categoria_id" required><option value=""></option>${cats.filter(c => c.ativo).map(c => `<option value="${c.id}">${esc(c.nome)}</option>`).join('')}</select></label>
+        <label>Cliente <select name="cliente_id">${optClientes('', 'sem cadastro')}</select></label>
+        <label data-semcli>Recebido de <input name="pessoa" placeholder="nome de quem pagou"></label>
+        <label>Descrição <input name="descricao" required placeholder="ex.: serviço de abate de 500 aves"></label>
+        <label>Valor (R$) <input name="valor" type="number" step="0.01" min="0.01" required></label>
+        <label>Nº do documento <input name="documento"></label></div>
+        ${blocoRecebimento(dataPad)}
+        <p><button class="b">Lançar receita</button></p></form>
+      <p class="mut" style="margin:0">Venda de frango da câmara fria entra em "Pedidos de venda", que já dá baixa no estoque e controla o repasse ao cooperado. Aqui ficam as outras receitas: serviço de abate, aportes, vendas avulsas etc.</p></div>
+    <div class="card"><h2>Receitas de ${MESES[m - 1].toLowerCase()} de ${a}</h2><div class="scroll"><table>
+      <tr><th>Data</th><th>Categoria</th><th>Cliente</th><th>Descrição</th><th class="n">Valor</th><th>Recebimento</th><th></th></tr>
+      ${recs.map(x => `<tr><td>${dataBR(x.data)}</td><td>${esc(cat(x.categoria_id).nome)}</td><td>${esc(x.pessoa)}</td><td style="white-space:normal">${esc(x.descricao)}</td><td class="n"><b>${brl(x.valor)}</b></td><td>${situ(x)}</td>
+        <td style="white-space:nowrap">${tDe(x.id).some(t => Number(t.pago) > 0) ? `<button class="lnk" data-recrec="${x.id}">recibo</button>` : ''} ${podeCx && !tDe(x.id).some(t => Number(t.pago) > 0) ? `<button class="lnk" data-delrec="${x.id}">excluir</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="mut">Nenhuma receita avulsa neste mês.</td></tr>'}
+      ${recs.length ? `<tr class="tot"><td colspan="4"><b>Total</b></td><td class="n"><b>${brl(total)}</b></td><td colspan="2"></td></tr>` : ''}</table></div></div>
+    <div class="card"><details ${st.cliAberto ? 'open' : ''} id="dCli"><summary style="cursor:pointer"><b>Clientes (${FIN.clientes.length})</b></summary>
+      <form id="fCli" class="row" style="margin:10px 0"><label>Nome <input name="nome" required></label><label>CPF ou CNPJ <input name="documento"></label><label>Telefone <input name="telefone"></label><label>Cidade <input name="cidade"></label><button class="b sec">Cadastrar cliente</button></form>
+      <div class="scroll"><table><tr><th>Nome</th><th>CPF/CNPJ</th><th>Telefone</th><th>Cidade</th><th>Situação</th><th></th></tr>
+        ${FIN.clientes.map(c => `<tr style="${c.ativo ? '' : 'opacity:.55'}"><td>${esc(c.nome)}</td><td>${esc(c.documento)}</td><td>${esc(c.telefone)}</td><td>${esc(c.cidade)}</td><td>${c.ativo ? 'ativo' : 'inativo'}</td>
+          <td><button class="lnk" data-editcli="${c.id}">alterar</button> <button class="lnk" data-cliativo="${c.id}:${!c.ativo}">${c.ativo ? 'inativar' : 'reativar'}</button></td></tr>`).join('') || '<tr><td colspan="6" class="mut">Nenhum cliente cadastrado.</td></tr>'}</table></div></details></div>
+    <div class="card"><details><summary style="cursor:pointer"><b>Categorias de receita</b></summary>
+      <div class="scroll"><table><tr><th>Categoria</th><th>Situação</th><th></th></tr>
+      ${cats.map(c => `<tr style="${c.ativo ? '' : 'opacity:.55'}"><td>${esc(c.nome)}</td><td>${c.ativo ? 'ativa' : 'inativa'}</td><td><button class="lnk" data-catrec="${c.id}:${!c.ativo}">${c.ativo ? 'inativar' : 'reativar'}</button></td></tr>`).join('')}</table></div>
+      <form id="fCatRec" class="row" style="margin-top:10px"><label>Nova categoria <input name="nome" required></label><button class="b sec">Adicionar</button></form></details></div>`;
+  $('#rMes').onchange = e => { st.recMes = e.target.value; render(); };
+  $('#dCli').ontoggle = e => { st.cliAberto = e.target.open; };
+  const fR = $('#fRec'), semCli = fR.querySelector('[data-semcli]');
+  ligarModo(fR); ligarNovoCliente(fR.elements.cliente_id);
+  fR.elements.cliente_id.addEventListener('change', () => { semCli.hidden = !!fR.elements.cliente_id.value && fR.elements.cliente_id.value !== 'novo'; });
+  fR.onsubmit = async e => { e.preventDefault(); try {
+    const el = fR.elements, cli = el.cliente_id.value && el.cliente_id.value !== 'novo' ? Number(el.cliente_id.value) : null;
+    if (!cli && !el.pessoa.value.trim() && !confirm('Lançar a receita sem informar de quem foi recebida?')) return;
+    const r = await q(sb.rpc('salvar_receita', { p_d:{ data:el.data.value, categoria_id:Number(el.categoria_id.value), cliente_id:cli, pessoa:el.pessoa.value.trim() || null,
+      descricao:el.descricao.value.trim(), valor:Number(el.valor.value), documento:el.documento.value.trim() || null }, p_pag:lerRecebimento(el, el.data.value) }));
+    const querRec = el.modo.value === 'agora' && el.recibo.checked; await render(); if (querRec && r.length) await imprimirRecibos(r.map(x => x.id));
+  } catch (er) { falha(er); } };
+  $('#fCli').onsubmit = async e => { e.preventDefault(); try { const el = e.target.elements;
+    await q(sb.from('clientes').insert({ nome:el.nome.value.trim(), documento:el.documento.value.trim() || null, telefone:el.telefone.value.trim() || null, cidade:el.cidade.value.trim() || null }));
+    st.cliAberto = true; render(); } catch (er) { falha(/duplicate|unique/i.test(er.message) ? new Error('Já existe um cliente com esse nome.') : er); } };
+  $('#fCatRec').onsubmit = async e => { e.preventDefault(); try { await q(sb.from('receita_categorias').insert({ nome:e.target.elements.nome.value.trim() })); render(); } catch (er) { falha(/duplicate|unique/i.test(er.message) ? new Error('Já existe uma categoria com esse nome.') : er); } };
+  main.onchange = null;
+  main.onclick = async e => { const t = e.target; try {
+    if (t.dataset.recrec) { const ts = tDe(Number(t.dataset.recrec)); const ls = await q(sb.from('livro_caixa').select('id').in('titulo_id', ts.map(x => x.id)).neq('tipo', 'estorno')); await imprimirRecibos(ls.map(x => x.id)); }
+    if (t.dataset.delrec) { const x = recs.find(y => y.id === Number(t.dataset.delrec)); if (!confirm(`Excluir a receita "${x.descricao}" de ${brl(x.valor)}?`)) return; await q(sb.rpc('excluir_receita', { p_id:x.id })); render(); }
+    if (t.dataset.catrec) { const [id, v] = t.dataset.catrec.split(':'); await q(sb.from('receita_categorias').update({ ativo:v === 'true' }).eq('id', id)); render(); }
+    if (t.dataset.cliativo) { const [id, v] = t.dataset.cliativo.split(':'); await q(sb.from('clientes').update({ ativo:v === 'true' }).eq('id', id)); st.cliAberto = true; render(); }
+    if (t.dataset.editcli) { const c = FIN.clientes.find(x => x.id === Number(t.dataset.editcli)), u = {};
+      for (const [k, l] of [['nome', 'Nome'], ['documento', 'CPF ou CNPJ'], ['telefone', 'Telefone'], ['cidade', 'Cidade']]) { const v = prompt(l + ':', c[k] || ''); if (v === null) return; u[k] = v.trim() || null; }
+      if (!u.nome) return alert('O nome é obrigatório.');
+      await q(sb.from('clientes').update(u).eq('id', c.id)); st.cliAberto = true; render(); }
+  } catch (er) { falha(er); } };
+}
+
+// ───── Pedidos de venda ─────
+function romaneioPedido(p, itens, cli, lotes, tits) {
+  const cod = id => (lotes.find(l => l.id === id) || {}).codigo || id, E = st.ref.estab || {};
+  const tk = somaV(itens, x => x.peso_kg), tv = itens.reduce((s, x) => s + (x.volumes || 0), 0);
+  const cond = !tits.length ? '' : tits.length === 1 && tits[0].vencimento === p.data ? 'À vista' : tits.map(t => `${dataBR(t.vencimento)}: ${brl(t.valor)}`).join(' · ');
+  $('#rel').innerHTML = `
+    <div style="display:flex;gap:16px;align-items:center"><img src="logo-copaf.jpg" alt="COPAF" style="height:64px"><div style="font-size:11px;line-height:1.4"><b style="font-size:13px">${esc(E.razao_social || 'COPAF')}</b><br>${E.cnpj ? 'CNPJ ' + esc(E.cnpj) + '<br>' : ''}${esc(E.endereco || '')}</div></div>
+    <h2>Pedido de venda nº ${p.id}${p.situacao === 'cancelado' ? ' · CANCELADO' : ''}</h2>
+    <table><tr><td>Cliente</td><td><b>${esc(cli.nome || '')}</b>${cli.documento ? ' · ' + esc(cli.documento) : ''}</td><td>Data</td><td><b>${dataBR(p.data)}</b></td></tr>
+      <tr><td>Telefone</td><td>${esc(cli.telefone || '—')}</td><td>Pagamento</td><td>${esc(cond) || '—'}</td></tr>
+      ${p.observacao ? `<tr><td>Observação</td><td colspan="3" style="white-space:normal">${esc(p.observacao)}</td></tr>` : ''}</table>
+    <h2>Produtos</h2>
+    <table><tr><th>Lote</th><th>Cooperado</th><th>Produto</th><th>Conservação</th><th class="n">Volumes</th><th class="n">Peso (kg)</th><th class="n">R$/kg</th><th class="n">Valor</th></tr>
+      ${itens.map(x => `<tr><td>${esc(cod(x.lote_id))}</td><td>${esc(nomeDe('cooperados', x.cooperado_id))}</td><td>${esc(nomeProduto(x.produto))}</td><td>${CONS[x.conservacao]}</td><td class="n">${x.volumes ? num(x.volumes) : '—'}</td><td class="n">${num(x.peso_kg, 2)}</td><td class="n">${brl(x.preco_kg)}</td><td class="n">${brl(x.valor)}</td></tr>`).join('')}
+      <tr class="tot"><td colspan="4">Total</td><td class="n">${tv ? num(tv) : '—'}</td><td class="n">${num(tk, 2)}</td><td></td><td class="n">${brl(p.valor_total)}</td></tr></table>
+    <p style="font-size:11px">Declaro ter recebido os produtos acima, conferidos em quantidade e peso no ato da entrega.</p>
+    <div class="assin"><div>COPAF · responsável pela expedição</div><div>Cliente ou portador</div></div>
+    <p style="font-size:11px;margin-top:20px">Emitido em ${new Date().toLocaleString('pt-BR')}.</p>`;
+  imprimir();
+}
+async function imprimirPedido(id) {
+  const [p] = await q(sb.from('pedidos').select('*').eq('id', id));
+  const [itens, tits] = await Promise.all([q(sb.from('pedido_itens').select('*').eq('pedido_id', id).order('id')), q(sb.from('titulos').select('*').eq('pedido_id', id).order('parcela'))]);
+  const lotes = await q(sb.from('lotes').select('id,codigo').in('id', [...new Set(itens.map(i => i.lote_id))]));
+  if (!FIN.clientes) await carregarClientes();
+  romaneioPedido(p, itens, FIN.clientes.find(c => c.id === p.cliente_id) || {}, lotes, tits);
+}
+async function finPedidos(sub) {
+  const mes = st.pedMes = st.pedMes || hoje().slice(0, 7), ini = mes + '-01', fim = fimMes(mes), h = hoje(), podeCx = podeCaixa();
+  const cart = st.pedCart = st.pedCart || [], fc = st.pedCoop || '';
+  let qs = sb.from('v_camara_saldo').select('*').gt('saldo_kg', 0.004);
+  if (fc) qs = qs.eq('cooperado_id', fc);
+  const [saldos, peds] = await Promise.all([q(qs.order('data_abate').order('codigo')), q(sb.from('pedidos').select('*').gte('data', ini).lt('data', fim).order('id', { ascending:false })), carregarClientes()]);
+  const [itens, tits] = peds.length ? await Promise.all([q(sb.from('pedido_itens').select('pedido_id,peso_kg,cooperado_id').in('pedido_id', peds.map(p => p.id))), q(sb.from('v_titulos').select('*').in('pedido_id', peds.map(p => p.id)))]) : [[], []];
+  const chave = x => `${x.lote_id}|${x.produto}|${x.conservacao}`, noCart = x => cart.find(c => chave(c) === chave(x));
+  const preco = cod => (st.ref.produtos.find(p => p.codigo === cod) || {}).preco_venda_kg;
+  const tot = somaV(cart, x => Math.round(x.peso_kg * x.preco_kg * 100) / 100), cli = id => (FIN.clientes.find(c => c.id === id) || {}).nome || '—';
+  const sitPed = p => { if (p.situacao === 'cancelado') return `<span class="tag venc">Cancelado</span>${p.cancelado_motivo ? `<br><small class="mut">${esc(p.cancelado_motivo)}</small>` : ''}`;
+    const t = tits.filter(x => x.pedido_id === p.id), pago = somaV(t, x => x.pago);
+    if (pago >= Number(p.valor_total) - 0.004) return '<span class="tag ok">Recebido</span>';
+    const prox = t.filter(x => x.situacao !== 'pago').sort((u, v) => u.vencimento < v.vencimento ? -1 : 1)[0];
+    return prox ? `${tagSit(prox.situacao, 'receber')}${pago > 0 ? `<br><small class="mut">recebido ${brl(pago)}</small>` : ''}<br><small class="mut">venc. ${dataBR(prox.vencimento)}</small>` : ''; };
+  const coops = [...new Map(saldos.map(x => [x.cooperado_id, nomeDe('cooperados', x.cooperado_id)])).entries()];
+  main.innerHTML = sub + `<div class="card"><h2>Produtos na câmara fria</h2>
+      <div class="row" style="margin-bottom:10px"><label>Cooperado <select id="pCoop"><option value="">todos</option>${ativos('cooperados').map(c => `<option value="${c.id}" ${String(c.id) === String(fc) ? 'selected' : ''}>${esc(c.nome)}</option>`).join('')}</select></label>
+        <span class="mut">Clique em "Vender" para incluir no pedido. O produto é do cooperado dono do lote: o que o cliente pagar fica a repassar a ele.</span></div>
+      <div class="scroll" style="max-height:420px;overflow:auto"><table><tr><th>Lote</th><th>Cooperado</th><th>Abate</th><th>Produto</th><th>Conservação</th><th class="n">Saldo (kg)</th><th class="n">Vol.</th><th></th></tr>
+      ${saldos.map(x => { const c = noCart(x); return `<tr><td>${esc(x.codigo)}</td><td>${esc(nomeDe('cooperados', x.cooperado_id))}</td><td>${dataBR(x.data_abate)}</td><td>${esc(nomeProduto(x.produto))}</td>
+        <td><span class="tag ${x.conservacao === 'congelado' ? 'az' : 'ok'}">${CONS[x.conservacao]}</span></td><td class="n"><b>${num(x.saldo_kg, 1)}</b></td><td class="n">${num(x.saldo_vol)}</td>
+        <td class="n">${c ? `<span class="tag az">no pedido: ${num(c.peso_kg, 1)} kg</span> <button class="lnk" data-ptirar="${chave(x)}">tirar</button>` : `<button class="b sec" style="padding:4px 10px" data-vender="${chave(x)}">Vender</button>`}</td></tr>`; }).join('') || '<tr><td colspan="8" class="mut">Nenhum produto na câmara fria.</td></tr>'}</table></div></div>
+    ${!cart.length ? '' : `<div class="card" id="cPed"><h2>Pedido em montagem</h2>
+      <div class="scroll"><table><tr><th>Lote</th><th>Cooperado</th><th>Produto</th><th>Conservação</th><th class="n">Vol.</th><th class="n">Peso (kg)</th><th class="n">R$/kg</th><th class="n">Valor</th><th></th></tr>
+      ${cart.map(x => `<tr><td>${esc(x.codigo)}</td><td>${esc(nomeDe('cooperados', x.cooperado_id))}</td><td>${esc(nomeProduto(x.produto))}</td><td>${CONS[x.conservacao]}</td><td class="n">${x.volumes || '—'}</td><td class="n">${num(x.peso_kg, 2)}</td><td class="n">${brl(x.preco_kg)}</td><td class="n">${brl(Math.round(x.peso_kg * x.preco_kg * 100) / 100)}</td><td><button class="lnk" data-ptirar="${chave(x)}">tirar</button></td></tr>`).join('')}
+      <tr class="tot"><td colspan="5"><b>Total</b></td><td class="n"><b>${num(somaV(cart, x => x.peso_kg), 2)}</b></td><td></td><td class="n"><b>${brl(tot)}</b></td><td></td></tr></table></div>
+      <form id="fPed" style="margin-top:12px"><div class="grid">
+        <label>Cliente <select name="cliente_id" required>${optClientes(st.pedCli || '', 'escolha o cliente')}</select></label>
+        <label>Data <input name="data" type="date" required value="${h}" max="${h}"></label>
+        <label>Observação <input name="observacao"></label></div>
+        ${blocoRecebimento(h)}
+        <p><button class="b">Registrar pedido e imprimir</button> <button type="button" class="b sec" id="bLimpaPed">Descartar</button></p></form></div>`}
+    <div class="card"><div class="row"><label>Pedidos do mês <input type="month" id="pMesP" value="${mes}"></label>
+        <span class="mut">${peds.filter(p => p.situacao === 'ativo').length} pedido(s) · ${brl(somaV(peds.filter(p => p.situacao === 'ativo'), p => p.valor_total))}</span></div>
+      <div class="scroll" style="margin-top:10px"><table><tr><th>Nº</th><th>Data</th><th>Cliente</th><th>Cooperados</th><th class="n">Peso (kg)</th><th class="n">Valor</th><th>Recebimento</th><th></th></tr>
+      ${peds.map(p => { const it = itens.filter(i => i.pedido_id === p.id), rec = somaV(tits.filter(t => t.pedido_id === p.id), t => t.pago); return `<tr style="${p.situacao === 'cancelado' ? 'opacity:.6' : ''}"><td>${p.id}</td><td>${dataBR(p.data)}</td><td>${esc(cli(p.cliente_id))}</td>
+        <td style="white-space:normal">${[...new Set(it.map(i => nomeDe('cooperados', i.cooperado_id)))].map(esc).join(', ')}</td><td class="n">${num(somaV(it, i => i.peso_kg), 1)}</td><td class="n"><b>${brl(p.valor_total)}</b></td><td>${sitPed(p)}</td>
+        <td style="white-space:nowrap"><button class="lnk" data-rompd="${p.id}">pedido</button>${rec > 0 ? ` <button class="lnk" data-recpd="${p.id}">recibos</button>` : ''}${podeCx && p.situacao === 'ativo' && rec <= 0 ? ` <button class="lnk" data-canpd="${p.id}">cancelar</button>` : ''}</td></tr>`; }).join('') || '<tr><td colspan="8" class="mut">Nenhum pedido neste mês.</td></tr>'}</table></div></div>
+    <div class="card"><details><summary style="cursor:pointer"><b>Tabela de preços de venda (R$/kg)</b></summary>
+      <p class="mut">O preço daqui já vem preenchido no pedido e pode ser mudado item a item.</p>
+      <div class="scroll"><table><tr><th>Produto</th><th class="n">Preço por kg</th></tr>
+      ${produtosAtivos().map(p => `<tr><td>${esc(p.nome)}</td><td class="n"><input type="number" step="0.01" min="0" data-preco="${p.codigo}" value="${p.preco_venda_kg ?? ''}" style="width:110px;text-align:right"></td></tr>`).join('')}</table></div></details></div>`;
+  $('#pCoop').onchange = e => { st.pedCoop = e.target.value; render(); };
+  $('#pMesP').onchange = e => { st.pedMes = e.target.value; render(); };
+  const fP = $('#fPed');
+  if (fP) { ligarModo(fP); ligarNovoCliente(fP.elements.cliente_id); fP.elements.cliente_id.addEventListener('change', () => { st.pedCli = fP.elements.cliente_id.value; });
+    fP.onsubmit = async e => { e.preventDefault(); try {
+      const el = fP.elements; if (!el.cliente_id.value || el.cliente_id.value === 'novo') return alert('Escolha o cliente.');
+      if (!confirm(`Registrar o pedido de ${brl(tot)} para ${cli(Number(el.cliente_id.value))}? Os produtos saem da câmara fria.`)) return;
+      const id = await q(sb.rpc('salvar_pedido', { p_d:{ data:el.data.value, cliente_id:Number(el.cliente_id.value), observacao:el.observacao.value.trim() || null,
+        itens:cart.map(x => ({ lote_id:x.lote_id, produto:x.produto, conservacao:x.conservacao, peso_kg:x.peso_kg, volumes:x.volumes || '', preco_kg:x.preco_kg })) }, p_pag:lerRecebimento(el, el.data.value) }));
+      const querRec = el.modo.value === 'agora' && el.recibo.checked; st.pedCart = []; st.pedCli = '';
+      await render(); await imprimirPedido(id);
+      if (querRec) { const ts = await q(sb.from('titulos').select('id').eq('pedido_id', id)); const ls = await q(sb.from('livro_caixa').select('id').in('titulo_id', ts.map(t => t.id)));
+        if (ls.length && confirm('Imprimir também o recibo do pagamento?')) await imprimirRecibos(ls.map(x => x.id)); }
+    } catch (er) { falha(er); } }; }
+  const linha = k => saldos.find(x => chave(x) === k);
+  main.onchange = async e => { const t = e.target; if (!t.dataset.preco) return; try {
+    const v = t.value === '' ? null : Number(t.value); await q(sb.from('produtos').update({ preco_venda_kg:v }).eq('codigo', t.dataset.preco));
+    const p = st.ref.produtos.find(x => x.codigo === t.dataset.preco); if (p) p.preco_venda_kg = v; t.style.background = '#e7f4ec'; } catch (er) { falha(er); } };
+  main.onclick = async e => { const t = e.target; try {
+    if (t.dataset.vender) { const x = linha(t.dataset.vender), td = t.parentElement;
+      td.innerHTML = `<form class="row" style="gap:6px;justify-content:flex-end;flex-wrap:nowrap;align-items:center">
+        <input name="peso_kg" type="number" step="0.01" min="0.01" max="${x.saldo_kg}" required value="${x.saldo_kg}" style="width:90px;text-align:right" title="kg">
+        <input name="volumes" type="number" step="1" min="1" placeholder="vol." style="width:66px;text-align:right" title="volumes">
+        <input name="preco_kg" type="number" step="0.01" min="0" required value="${preco(x.produto) ?? ''}" placeholder="R$/kg" style="width:84px;text-align:right" title="preço por kg">
+        <button class="b" style="padding:5px 12px">Incluir</button><button type="button" class="lnk" data-pcanc="1">cancelar</button></form>`;
+      const fm = td.querySelector('form');
+      fm.onsubmit = ev => { ev.preventDefault(); const kg = Number(fm.elements.peso_kg.value);
+        if (kg > Number(x.saldo_kg) + 0.005) return alert('A venda não pode passar do saldo na câmara.');
+        cart.push({ lote_id:x.lote_id, codigo:x.codigo, cooperado_id:x.cooperado_id, produto:x.produto, conservacao:x.conservacao, peso_kg:kg, volumes:fm.elements.volumes.value ? Number(fm.elements.volumes.value) : null, preco_kg:Number(fm.elements.preco_kg.value) }); render(); };
+      fm.elements.peso_kg.select(); }
+    if (t.dataset.pcanc) render();
+    if (t.dataset.ptirar) { st.pedCart = cart.filter(c => chave(c) !== t.dataset.ptirar); render(); }
+    if (t.id === 'bLimpaPed') { st.pedCart = []; render(); }
+    if (t.dataset.rompd) await imprimirPedido(Number(t.dataset.rompd));
+    if (t.dataset.recpd) { const ts = tits.filter(x => x.pedido_id === Number(t.dataset.recpd)); const ls = await q(sb.from('livro_caixa').select('id').in('titulo_id', ts.map(x => x.id)).neq('tipo', 'estorno')); await imprimirRecibos(ls.map(x => x.id)); }
+    if (t.dataset.canpd) { const motivo = prompt(`Cancelar o pedido nº ${t.dataset.canpd}? Os produtos voltam para a câmara fria e a conta a receber é apagada. Informe o motivo:`);
+      if (motivo == null) return; if (!motivo.trim()) return alert('O motivo é obrigatório.');
+      await q(sb.rpc('cancelar_pedido', { p_id:Number(t.dataset.canpd), p_motivo:motivo.trim() })); render(); }
+  } catch (er) { falha(er); } };
+}
+
+// ───── Repasses aos cooperados ─────
+async function demonstrativoRepasse(id) {
+  const [r] = await q(sb.from('repasses').select('*').eq('id', id));
+  const ant = await q(sb.from('repasses').select('ate_livro_id').eq('cooperado_id', r.cooperado_id).eq('situacao', 'ativo').lt('id', r.id).order('id', { ascending:false }).limit(1));
+  const desde = ant.length ? ant[0].ate_livro_id : 0;
+  const [movs, descs, tits] = await Promise.all([
+    q(sb.from('v_repasse_mov').select('*').eq('cooperado_id', r.cooperado_id).gt('livro_id', desde).lte('livro_id', r.ate_livro_id).order('livro_id')),
+    q(sb.from('repasse_descontos').select('*').eq('repasse_id', r.id).order('id')), q(sb.from('v_titulos').select('*').eq('repasse_id', r.id))]);
+  if (!FIN.clientes) await carregarClientes();
+  const cli = id => (FIN.clientes.find(c => c.id === id) || {}).nome || '—', E = st.ref.estab || {}, t = tits[0];
+  $('#rel').innerHTML = `
+    <div style="display:flex;gap:16px;align-items:center"><img src="logo-copaf.jpg" alt="COPAF" style="height:64px"><div style="font-size:11px;line-height:1.4"><b style="font-size:13px">${esc(E.razao_social || 'COPAF')}</b><br>${E.cnpj ? 'CNPJ ' + esc(E.cnpj) : ''}</div></div>
+    <h2>Demonstrativo de repasse nº ${r.id}${r.situacao === 'cancelado' ? ' · CANCELADO' : ''}</h2>
+    <table><tr><td>Cooperado</td><td><b>${esc(nomeDe('cooperados', r.cooperado_id))}</b></td><td>Data</td><td><b>${dataBR(r.data)}</b></td></tr>
+      <tr><td>Vencimento</td><td>${t ? dataBR(t.vencimento) : '—'}</td><td>Situação</td><td>${t ? (t.situacao === 'pago' ? 'Pago' : 'A pagar') : '—'}</td></tr></table>
+    <h2>Vendas recebidas dos clientes</h2>
+    <table><tr><th>Data do recebimento</th><th>Recibo</th><th>Pedido</th><th>Cliente</th><th class="n">Parte do cooperado</th></tr>
+      ${movs.map(m => `<tr><td>${dataBR(m.data)}</td><td>${m.recibo}</td><td>nº ${m.pedido_id}</td><td>${esc(cli(m.cliente_id))}</td><td class="n">${brl(m.valor)}</td></tr>`).join('') || '<tr><td colspan="5">—</td></tr>'}
+      <tr class="tot"><td colspan="4">Total das vendas recebidas</td><td class="n">${brl(r.valor_vendas)}</td></tr></table>
+    <h2>Descontos</h2>
+    <table>${descs.map(d => `<tr><td>${esc(d.descricao)}</td><td class="n">${brl(d.valor)}</td></tr>`).join('') || '<tr><td>Sem descontos</td><td class="n">R$ 0,00</td></tr>'}
+      <tr class="tot"><td>Valor líquido do repasse</td><td class="n">${brl(r.valor_liquido)}</td></tr></table>
+    ${r.observacao ? `<p style="font-size:12px">Observação: ${esc(r.observacao)}</p>` : ''}
+    <div class="assin"><div>COPAF · financeiro</div><div>${esc(nomeDe('cooperados', r.cooperado_id))}</div></div>
+    <p style="font-size:11px;margin-top:20px">Emitido em ${new Date().toLocaleString('pt-BR')}.</p>`;
+  imprimir();
+}
+async function finRepasses(sub) {
+  const h = hoje(), podeCx = podeCaixa();
+  const [saldos, reps] = await Promise.all([q(sb.from('v_repasse_saldo').select('*').order('nome')), q(sb.from('repasses').select('*').order('id', { ascending:false }).limit(40))]);
+  const tits = reps.length ? await q(sb.from('v_titulos').select('*').in('repasse_id', reps.map(r => r.id))) : [];
+  const lista = saldos.filter(s => Number(s.recebido) || Number(s.repassado)), sel = st.repCoop ? saldos.find(s => s.cooperado_id === st.repCoop) : null;
+  const desc = st.repDesc = st.repDesc || [];
+  const sitR = r => { if (r.situacao === 'cancelado') return '<span class="tag venc">Cancelado</span>'; const t = tits.find(x => x.repasse_id === r.id); return t ? tagSit(t.situacao) : '<span class="tag ok">Sem valor a pagar</span>'; };
+  main.innerHTML = sub + `<div class="card"><h2>Saldo a repassar por cooperado</h2>
+      <p class="mut" style="margin-top:0">Quando o cliente paga um pedido de venda, a parte de cada cooperado (pelos itens dele no pedido) fica a repassar. O repasse vira uma conta a pagar ao cooperado, paga em "Contas a pagar" com recibo.</p>
+      <div class="scroll"><table><tr><th>Cooperado</th><th class="n">Vendas recebidas</th><th class="n">Já repassado</th><th class="n">A repassar</th><th>Último repasse</th><th></th></tr>
+      ${lista.map(s => `<tr><td>${esc(s.nome)}</td><td class="n">${brl(s.recebido)}</td><td class="n">${brl(s.repassado)}</td><td class="n"><b>${brl(s.a_repassar)}</b></td><td>${s.ultimo_repasse ? dataBR(s.ultimo_repasse) : '—'}</td>
+        <td>${podeCx && Number(s.a_repassar) > 0 ? `<button class="b sec" style="padding:4px 10px" data-gerrep="${s.cooperado_id}">Gerar repasse</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="mut">Nenhuma venda recebida ainda.</td></tr>'}
+      ${lista.length ? `<tr class="tot"><td><b>Total</b></td><td class="n"><b>${brl(somaV(lista, s => s.recebido))}</b></td><td class="n"><b>${brl(somaV(lista, s => s.repassado))}</b></td><td class="n"><b>${brl(somaV(lista, s => s.a_repassar))}</b></td><td colspan="2"></td></tr>` : ''}</table></div></div>
+    ${sel ? `<div class="card" id="cRep"><h2>Gerar repasse · ${esc(sel.nome)}</h2>
+      <p style="margin-top:0">Vendas recebidas ainda não repassadas: <b>${brl(sel.a_repassar)}</b></p>
+      <form id="fRep"><div class="row">
+        <label>Data <input name="data" type="date" required value="${h}"></label>
+        <label>Vencimento do pagamento <input name="vencimento" type="date" required value="${h}"></label>
+        <label>Observação <input name="obs" style="min-width:240px"></label></div>
+        <h3 style="margin:14px 0 6px">Descontos</h3>
+        <div class="scroll"><table><tr><th>Descrição</th><th class="n">Valor</th><th></th></tr>
+          ${desc.map((d, i) => `<tr><td><input data-dd="${i}" value="${esc(d.descricao)}" placeholder="ex.: serviço de abate, frete" style="width:100%"></td><td class="n"><input data-dv="${i}" type="number" step="0.01" min="0.01" value="${d.valor || ''}" style="width:120px;text-align:right"></td><td><button type="button" class="lnk" data-dx="${i}">tirar</button></td></tr>`).join('') || '<tr><td colspan="3" class="mut">Sem descontos.</td></tr>'}</table></div>
+        <p style="margin:8px 0"><button type="button" class="b sec" id="bAddDesc">＋ desconto</button> <button type="button" class="b sec" id="bAddAbate">＋ serviço de abate</button></p>
+        <p>Líquido a pagar ao cooperado: <b id="rLiq"></b></p>
+        <p><button class="b">Gerar repasse e imprimir demonstrativo</button> <button type="button" class="b sec" id="bCancRep">Cancelar</button></p></form>
+      <p class="mut" style="margin:0">Os descontos ficam como receita da COPAF (o dinheiro já entrou no caixa quando o cliente pagou).</p></div>` : ''}
+    <div class="card"><h2>Repasses gerados</h2><div class="scroll"><table><tr><th>Nº</th><th>Data</th><th>Cooperado</th><th class="n">Vendas</th><th class="n">Descontos</th><th class="n">Líquido</th><th>Pagamento</th><th></th></tr>
+      ${reps.map(r => { const t = tits.find(x => x.repasse_id === r.id); return `<tr style="${r.situacao === 'cancelado' ? 'opacity:.6' : ''}"><td>${r.id}</td><td>${dataBR(r.data)}</td><td>${esc(nomeDe('cooperados', r.cooperado_id))}</td><td class="n">${brl(r.valor_vendas)}</td><td class="n">${Number(r.descontos) ? brl(r.descontos) : ''}</td><td class="n"><b>${brl(r.valor_liquido)}</b></td><td>${sitR(r)}</td>
+        <td style="white-space:nowrap"><button class="lnk" data-demrep="${r.id}">demonstrativo</button>${podeCx && r.situacao === 'ativo' && !(t && Number(t.pago) > 0) ? ` <button class="lnk" data-canrep="${r.id}">cancelar</button>` : ''}</td></tr>`; }).join('') || '<tr><td colspan="8" class="mut">Nenhum repasse gerado.</td></tr>'}</table></div></div>`;
+  const fR = $('#fRep');
+  if (fR) {
+    const liq = () => { const v = Number(sel.a_repassar) - somaV(desc, d => d.valor); $('#rLiq').textContent = brl(v); $('#rLiq').style.color = v < 0 ? '#b42318' : ''; }; liq();
+    fR.addEventListener('input', e => { const t = e.target; if (t.dataset.dd) desc[t.dataset.dd].descricao = t.value; if (t.dataset.dv) { desc[t.dataset.dv].valor = Number(t.value) || 0; liq(); } });
+    fR.onsubmit = async e => { e.preventDefault(); try {
+      const ds = desc.filter(d => d.valor > 0 || d.descricao.trim()); if (ds.some(d => !(d.valor > 0) || !d.descricao.trim())) return alert('Cada desconto precisa de descrição e valor.');
+      const id = await q(sb.rpc('gerar_repasse', { p_cooperado:sel.cooperado_id, p_data:fR.elements.data.value, p_vencimento:fR.elements.vencimento.value, p_descontos:ds.map(d => ({ descricao:d.descricao.trim(), valor:d.valor })), p_obs:fR.elements.obs.value.trim() || null }));
+      st.repCoop = null; st.repDesc = []; await render(); await demonstrativoRepasse(id);
+    } catch (er) { falha(er); } };
+  }
+  main.onchange = null;
+  main.onclick = async e => { const t = e.target; try {
+    if (t.dataset.gerrep) { st.repCoop = Number(t.dataset.gerrep); st.repDesc = []; await render(); const c = $('#cRep'); if (c) c.scrollIntoView({ behavior:'smooth' }); }
+    if (t.id === 'bCancRep') { st.repCoop = null; st.repDesc = []; render(); }
+    if (t.id === 'bAddDesc') { desc.push({ descricao:'', valor:0 }); render(); }
+    if (t.id === 'bAddAbate') { desc.push({ descricao:'Serviço de abate', valor:0 }); render(); }
+    if (t.dataset.dx) { desc.splice(Number(t.dataset.dx), 1); render(); }
+    if (t.dataset.demrep) await demonstrativoRepasse(Number(t.dataset.demrep));
+    if (t.dataset.canrep) { if (!confirm(`Cancelar o repasse nº ${t.dataset.canrep}? O valor volta a ficar a repassar e a conta a pagar é apagada.`)) return; await q(sb.rpc('cancelar_repasse', { p_id:Number(t.dataset.canrep) })); render(); }
+  } catch (er) { falha(er); } };
+}
+
 // ───── Livro Caixa ─────
-const TIPO_LIVRO = { pagamento:'Pagamento', recebimento:'Recebimento', entrada:'Entrada', retirada:'Retirada', transferencia:'Transferência', ajuste:'Ajuste', abertura:'Saldo de abertura', estorno:'Estorno' };
+const TIPO_LIVRO = { pagamento:'Pagamento', recebimento:'Recebimento', entrada:'Entrada', retirada:'Retirada', transferencia:'Transferência', ajuste:'Ajuste', abertura:'Saldo de abertura', estorno:'Estorno', vale:'Vale', adiantamento:'Adiantamento' };
 async function finLivro(sub) {
   const conta = st.livConta = st.livConta || 1, mes = st.livMes = st.livMes || hoje().slice(0, 7), ini = mes + '-01', fim = fimMes(mes), [a, m] = mes.split('-').map(Number);
-  const C = FIN.contas.find(c => c.id === conta) || {}, externa = C.tipo === 'externa', podeCx = podeCaixa(), h = hoje();
+  const C = FIN.contas.find(c => c.id === conta) || {}, externa = C.tipo === 'externa', semForm = externa || C.tipo === 'vale', podeCx = podeCaixa(), h = hoje();
   const [ls, saldoAnt, fechs, estornados, total] = await Promise.all([
     q(sb.from('livro_caixa').select('*').eq('conta_id', conta).gte('data', ini).lt('data', fim).order('data').order('id')),
     q(sb.rpc('saldo_conta', { p_conta:conta, p_ate:somaDias(ini, -1) })),
@@ -1503,19 +1927,20 @@ async function finLivro(sub) {
   const tabFech = `<table><tr><th>Dia</th><th class="n">Saldo inicial</th><th class="n">(+) Créditos</th><th class="n">(−) Débitos</th><th class="n">Saldo do sistema</th><th class="n">${C.tipo === 'banco' ? 'Extrato' : 'Contado'}</th><th class="n">Diferença</th><th>Fechado por</th></tr>
     ${fechMes.map(x => `<tr><td>${dataBR(x.data)}${x.desde ? (x.desde !== x.data ? `<br><small class="mut">desde ${dataBR(x.desde)}</small>` : '') : '<br><small class="mut">abertura (histórico)</small>'}</td><td class="n">${brl(x.saldo_inicial)}</td><td class="n">${brl(x.creditos)}</td><td class="n">${brl(x.debitos)}</td>
       <td class="n">${brl(x.saldo_sistema)}</td><td class="n"><b>${brl(x.contado)}</b></td><td class="n">${Number(x.diferenca) ? `<span class="tag">${Number(x.diferenca) > 0 ? 'sobra' : 'falta'} ${brl(Math.abs(x.diferenca))}</span>` : 'confere'}</td><td>${esc((x.fechado_por || '').split('@')[0])}${x.observacao ? `<br><small class="mut">${esc(x.observacao)}</small>` : ''}</td></tr>`).join('') || '<tr><td colspan="8" class="mut">Nenhum fechamento neste mês.</td></tr>'}</table>`;
-  const tipos = { entrada:'Entrada de dinheiro', retirada:'Retirada (saída que não é despesa)', transferencia:'Transferência para outra conta' };
+  const tipos = { entrada:'Entrada de dinheiro', retirada:'Retirada (saída que não é despesa)', adiantamento:'Adiantamento salarial', transferencia:'Transferência para outra conta' };
   if (podeCx) Object.assign(tipos, { sobra:'Ajuste: sobra', falta:'Ajuste: falta' }, total.count === 0 ? { abertura:'Saldo de abertura da conta' } : {});
   main.innerHTML = sub + `<div class="card row">
       <label>Conta <select id="lConta">${optContas(FIN.contas.filter(c => c.ativo), conta)}</select></label>
       <label>Mês <input type="month" id="lMes" value="${mes}"></label>
       <button class="b sec" id="bImpLivro">Imprimir o livro do mês</button>
-      ${externa ? '' : `<span class="tag ${fAte ? 'ok' : ''}">${fAte ? 'fechado até ' + dataBR(fAte) : 'nunca fechado'}</span>`}</div>
+      ${semForm ? '' : `<span class="tag ${fAte ? 'ok' : ''}">${fAte ? 'fechado até ' + dataBR(fAte) : 'nunca fechado'}</span>`}</div>
     <div class="card"><div class="kpis">
       ${externa ? '' : `<div class="kpi"><small>Saldo anterior</small><b>${brl(saldoAnt)}</b></div>`}
       <div class="kpi"><small>Créditos no mês</small><b>${brl(cred)}</b></div><div class="kpi"><small>Débitos no mês</small><b>${brl(deb)}</b></div>
       ${externa ? '' : `<div class="kpi big"><small>Saldo no fim do mês</small><b>${brl(Number(saldoAnt) + cred - deb)}</b></div>`}</div>
+      ${C.tipo === 'vale' ? '<p class="mut" style="margin:10px 0 0">"Vales em aberto" mostra o dinheiro entregue em vales que ainda está com as pessoas, sem nota nem troco. Ele se movimenta só pela tela Vales.</p>' : ''}
       ${externa ? '<p class="mut" style="margin:10px 0 0">"Outra fonte" registra as contas pagas fora do Caixa interno e do Banco (por exemplo, pelo escritório). Ela não tem saldo nem fechamento: serve para que toda despesa paga fique registrada.</p>' : ''}</div>
-    ${externa ? '' : `<div class="card"><h2>Lançamento avulso</h2>
+    ${semForm ? '' : `<div class="card"><h2>Lançamento avulso</h2>
       <form id="fLiv" class="row">
         <label>Tipo <select name="tipo">${Object.entries(tipos).map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></label>
         <label>Data <input name="data" type="date" required value="${h}" max="${h}" ${fAte ? `min="${somaDias(fAte, 1)}"` : ''}></label>
@@ -1526,9 +1951,9 @@ async function finLivro(sub) {
         <label data-t="pessoa">Forma <select name="forma"><option value=""></option>${FORMAS.map(x => `<option>${x}</option>`).join('')}</select></label>
         <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" name="recibo" checked> Imprimir recibo</label>
         <button class="b sec">Lançar</button></form>
-      <p class="mut" style="margin:8px 0 0">Despesas e diárias não se lançam aqui: elas entram no livro quando são pagas (em Despesas ou Contas a pagar). Aqui ficam as entradas de dinheiro (até as receitas ganharem tela própria), retiradas, transferências entre Caixa e Banco e ajustes. Lançamento não se altera nem se exclui: para corrigir, use <b>estornar</b>.</p></div>`}
+      <p class="mut" style="margin:8px 0 0">Despesas e diárias não se lançam aqui: elas entram no livro quando são pagas (em Despesas ou Contas a pagar). Receitas, vendas e vales também têm telas próprias. Aqui ficam entradas e retiradas avulsas, adiantamentos de salário, transferências entre Caixa e Banco e ajustes. Lançamento não se altera nem se exclui: para corrigir, use <b>estornar</b>.</p></div>`}
     <div class="card"><h2>Livro Caixa · ${esc(C.nome)} · ${MESES[m - 1].toLowerCase()} de ${a}</h2><div class="scroll">${tab()}</div></div>
-    ${externa ? '' : `<div class="card"><h2>Fechamento do dia · ${esc(C.nome)}</h2>
+    ${semForm ? '' : `<div class="card"><h2>Fechamento do dia · ${esc(C.nome)}</h2>
       ${podeCx ? `${fAte ? '' : '<p class="mut" style="margin-top:0">Este é o <b>primeiro fechamento</b> desta conta: ele abre o controle e inclui todo o histórico até o dia escolhido.</p>'}
         <form id="fFech" class="row"><label>Dia <input name="data" type="date" required value="${proxF}" ${fAte ? `min="${somaDias(fAte, 1)}"` : ''} max="${h}"></label>
           <label>${C.tipo === 'banco' ? 'Saldo do extrato do banco (R$)' : 'Dinheiro contado no caixa (R$)'} <input name="contado" type="number" step="0.01" min="0" required></label>
