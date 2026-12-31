@@ -161,7 +161,7 @@
     <button data-tab="painel" id="nvPainel" hidden>Painel do mês</button>
     <button data-tab="mes">Fechamento mensal</button>
     <button data-tab="cam">Câmara fria</button>
-    <button data-tab="sie">Relatórios SIE</button>
+    <button data-tab="sie">Relatórios</button>
     <button data-tab="emb">Embalagens</button>
     <button data-tab="desp">Financeiro</button>
     <button data-tab="cad">Cadastros</button>
@@ -235,6 +235,8 @@ async function carregarRef() {
   const freq = {}; for (const u of usos) freq[u.produto] = (freq[u.produto] || 0) + 1;
   st.ref = { cooperados:co, motoristas:mo, veiculos:ve, funcionarios:fu, tipos_ave:ta, produtos:pr, rendimentos:re, estab:es || {}, etiquetas:et, eans:ee, freq };
 }
+// CNPJ da unidade (Cadastros > Estabelecimento), impresso no cabeçalho de todos os documentos
+const cnpjDoc = () => { const E = st.ref.estab || {}; return `${esc(E.razao_social || 'COPAF')}${E.cnpj ? ' · CNPJ ' + esc(E.cnpj) : ''}`; };
 const nomeDe = (lista, id, campo = 'nome') => (st.ref[lista].find(x => x.id === id) || {})[campo] || '—';
 const ativos = l => st.ref[l].filter(x => x.ativo !== false);
 
@@ -768,7 +770,7 @@ function relatorio(l, cd, lotes, custoLote, planos, fechado, pesagens, embalagen
   const part = l.cabecas_pagantes / cd.cabecas_dia, custo = Number(custoLote(l.id) || 0), porCab = l.cabecas_pagantes ? custo / l.cabecas_pagantes : null;
   const diarLote = cd.custo_diaristas * part, ratLote = Number(cd.taxa_estrutura || 0) * l.cabecas_pagantes;
   $('#rel').innerHTML = `
-    <img src="logo-copaf.jpg" alt="COPAF" style="height:70px"><p>Abatedouro · Relatório de custo operacional do lote</p>
+    <img src="logo-copaf.jpg" alt="COPAF" style="height:70px"><p>${cnpjDoc()}<br>Abatedouro · Relatório de custo operacional do lote</p>
     ${fechado ? '' : '<p class="previa">PRÉVIA · mês ainda não fechado: o rateio do mês muda até o fechamento</p>'}
     <h2>Lote ${esc(l.codigo)}</h2>
     <table><tr><td>Cooperado</td><td><b>${esc(nomeDe('cooperados', l.cooperado_id))}</b></td><td>Data do abate</td><td><b>${dataBR(l.data)}</b></td></tr>
@@ -941,7 +943,7 @@ function htmlPainel(D, imprimir = false) {
   const tile = (rot, val, sub = '', destaque = false) => `<div class="pn-tile${destaque ? ' pn-dest' : ''}"><small>${rot}</small><b>${val}</b>${sub ? `<span>${sub}</span>` : ''}</div>`;
   const MES = MESES[D.m - 1].charAt(0) + MESES[D.m - 1].slice(1).toLowerCase();
   return `<div class="pn${imprimir ? ' pn-print' : ''}">
-    <header class="pn-head"><img src="logo-copaf.jpg" alt="COPAF"><div><h2>Painel da operação · ${MES} de ${D.a}</h2><p>Abatedouro de aves · ${esc(st.ref.estab.razao_social || 'COPAF')}</p></div>
+    <header class="pn-head"><img src="logo-copaf.jpg" alt="COPAF"><div><h2>Painel da operação · ${MES} de ${D.a}</h2><p>Abatedouro de aves · ${cnpjDoc()}</p></div>
       <div class="pn-emit">Emitido em ${new Date().toLocaleString('pt-BR')}</div></header>
     ${pend.length || !fechado ? `<div class="pn-aviso"><b>Números provisórios.</b> ${pend.length ? `Pendências de lançamento: ${pend.join('; ')}.` : 'O mês ainda não foi fechado.'}${obs.length ? ` Observações: ${obs.join('; ')}.` : ''}</div>`
       : `<div class="pn-ok"><b>Mês fechado.</b>${obs.length ? ` Observações: ${obs.join('; ')}.` : ''}</div>`}
@@ -1081,7 +1083,7 @@ const CONS = { resfriado:'Resfriado', congelado:'Congelado' };
 function romaneio(exp, itens, lotes) {
   const cod = id => (lotes.find(l => l.id === id) || {}).codigo || id, tk = itens.reduce((a, x) => a + Number(x.peso_kg), 0), tv = itens.reduce((a, x) => a + (x.volumes || 0), 0);
   $('#rel').innerHTML = `
-    <img src="logo-copaf.jpg" alt="COPAF" style="height:70px"><p>Abatedouro · Romaneio de retirada de produtos</p>
+    <img src="logo-copaf.jpg" alt="COPAF" style="height:70px"><p>${cnpjDoc()}<br>Abatedouro · Romaneio de retirada de produtos</p>
     <h2>Retirada nº ${exp.id}</h2>
     <table><tr><td>Cooperado</td><td><b>${esc(nomeDe('cooperados', exp.cooperado_id))}</b></td><td>Data da retirada</td><td><b>${dataBR(exp.data)}</b></td></tr>
       <tr><td>Retirado por</td><td>${esc(exp.retirado_por) || '—'}</td><td>Documento</td><td>${esc(exp.documento) || '—'}</td></tr>
@@ -1410,7 +1412,7 @@ async function finDespesas(sub) {
       if (t.dataset.editdesp) { st.despEdit = Number(t.dataset.editdesp); await render(); const c = $('#cDesp'); if (c) c.scrollIntoView({ behavior:'smooth' }); }
       if (t.dataset.catativo) { const [id, v] = t.dataset.catativo.split(':'); await q(sb.from('despesa_categorias').update({ ativo: v === 'true' }).eq('id', id)); render(); }
       if (t.id === 'bRelDesp') { $('#rel').innerHTML = `
-        <div style="display:flex;gap:16px;align-items:center"><img src="logo-copaf.jpg" alt="COPAF" style="height:70px"><div><b style="font-size:15px">Relatório de despesas</b><br>${MESES[m - 1]} de ${a} · Abatedouro</div></div>
+        <div style="display:flex;gap:16px;align-items:center"><img src="logo-copaf.jpg" alt="COPAF" style="height:70px"><div><b style="font-size:15px">Relatório de despesas</b><br>${MESES[m - 1]} de ${a} · Abatedouro<br>${cnpjDoc()}</div></div>
         <h2>Resumo</h2><table><tr><td>Total de despesas do mês</td><td class="n"><b>${brl(total)}</b></td><td>Já pagas</td><td class="n">${brl(pagas)}</td></tr>
           <tr><td>Entram no custo</td><td class="n"><b>${brl(rateavel)}</b></td><td>A pagar</td><td class="n">${brl(total - pagas)}</td></tr></table>
         <h2>Despesas por categoria</h2>${tabCat}
@@ -2001,7 +2003,7 @@ async function finLivro(sub) {
       if (motivo == null) return; if (!motivo.trim()) return alert('O motivo do estorno é obrigatório.');
       await q(sb.rpc('estornar_lancamento', { p_id:l.id, p_motivo:motivo.trim() })); render(); }
     if (t.id === 'bImpLivro') { $('#rel').innerHTML = `
-      <div style="display:flex;gap:16px;align-items:center"><img src="logo-copaf.jpg" alt="COPAF" style="height:60px"><div><b style="font-size:15px">Livro Caixa · ${esc(C.nome)}</b><br>${MESES[m - 1]} de ${a} · ${esc((st.ref.estab || {}).razao_social || 'COPAF')}</div></div>
+      <div style="display:flex;gap:16px;align-items:center"><img src="logo-copaf.jpg" alt="COPAF" style="height:60px"><div><b style="font-size:15px">Livro Caixa · ${esc(C.nome)}</b><br>${MESES[m - 1]} de ${a} · ${cnpjDoc()}</div></div>
       <h2>Lançamentos</h2>${tab(true)}${externa ? '' : `<h2>Fechamentos do mês</h2>${tabFech}`}
       <p style="font-size:11px;margin-top:16px">Emitido em ${new Date().toLocaleString('pt-BR')}.</p>`; imprimir('@page { size:A4 landscape; margin:10mm; }'); }
   } catch (er) { falha(er); } };
@@ -2058,6 +2060,103 @@ async function telaEmb() {
     } catch (er) { falha(er); } };
 }
 
+// ───────── RELATÓRIOS ─────────
+// Produção por cooperado (mês + cooperado): produção detalhada e o custo a cobrar dele
+const abasRel = () => `<div class="card row">${[['prod', 'Produção por cooperado'], ['sie', 'Relatórios SIE']].map(([k, t]) => `<button class="b ${st.rel === k ? '' : 'sec'}" data-rel="${k}">${t}</button>`).join('')}</div>`;
+async function telaRel() {
+  st.rel = st.rel || 'prod';
+  main.onclick = e => { if (e.target.dataset.rel) { st.rel = e.target.dataset.rel; render(); } };
+  await (st.rel === 'sie' ? telaSie() : telaProdCoop());
+}
+async function dadosProdCoop(mes, coop, todos) {
+  const ini = mes + '-01', fim = fimMes(mes), lotes = todos.filter(l => l.cooperado_id === coop), raiz = l => l.pesar_com || l.id;
+  const ids = lotes.map(l => l.id), idsG = todos.filter(l => lotes.some(x => raiz(x) === raiz(l))).map(l => l.id);   // inclui os lotes pesados junto com os dele
+  // a API devolve no máximo 1000 linhas por consulta: busca em páginas
+  const pesagens = async () => { const r = []; for (let i = 0; ; i += 1000) { const p = await q(sb.from('lote_pesagens').select('id,lote_id,produto,conservacao,peso_kg,volumes').in('lote_id', idsG).order('id').range(i, i + 999)); r.push(...p); if (p.length < 1000) return r; } };
+  const [pes, conds, vlote, vdia, rat, parc, cats, embm, embs] = await Promise.all([
+    pesagens(),
+    q(sb.from('lote_condenacoes').select('lote_id,enfermidade,quantidade').in('lote_id', ids)),
+    q(sb.from('v_custo_lote').select('lote_id,custo_diaristas,custo_rateio,custo_lote').in('lote_id', ids)),
+    q(sb.from('v_custo_dia').select('data,cabecas_dia,custo_diaristas').gte('data', ini).lt('data', fim)),
+    q(sb.from('v_rateio_mes').select('*').eq('competencia', ini).maybeSingle()),
+    q(sb.from('v_despesa_mes').select('categoria_id,valor').eq('competencia', ini).eq('rateia', true)),
+    q(sb.from('despesa_categorias').select('id,nome')),
+    q(sb.from('embalagem_movimentos').select('lote_id,embalagem_id,quantidade').eq('tipo', 'saida').in('lote_id', ids)),
+    q(sb.from('embalagens').select('id,nome'))]);
+  return { mes, coop, todos, lotes, pes, conds, vlote, vdia, rat:rat || {}, parc, cats, embm, embs };
+}
+function htmlProdCoop(D, papel = false) {
+  const { lotes, todos, pes, rat:R } = D, [a, m] = D.mes.split('-').map(Number), cent = v => Math.round(v * 100) / 100;
+  const recebidas = l => l.aves_recebidas != null ? l.aves_recebidas : (l.carcacas_contadas || 0) + (l.mortos_chegada || 0) + (l.condenadas || 0);
+  const raiz = l => l.pesar_com || l.id, grupo = l => todos.filter(x => raiz(x) === raiz(l)), kg = id => somaV(pes.filter(p => p.lote_id === id), p => p.peso_kg);
+  // lotes pesados juntos: rendimento do grupo
+  const rend = l => { const g = grupo(l), k = somaV(g, x => kg(x.id)); return g.every(x => x.peso_liquido_kg > 0) && k > 0 ? 100 * k / somaV(g, x => x.peso_liquido_kg) : null; };
+  const custo = l => { const v = D.vlote.find(x => x.lote_id === l.id) || {}, tot = l.custo_fechado != null ? Number(l.custo_fechado) : Number(v.custo_lote || 0), diar = Number(v.custo_diaristas || 0); return { tot, diar, rat:cent(tot - diar) }; };
+  const cab = somaV(lotes, l => l.cabecas_pagantes), comPeso = lotes.filter(l => l.peso_liquido_kg > 0), vivo = somaV(comPeso, l => l.peso_liquido_kg), nRec = somaV(lotes, recebidas), nMor = somaV(lotes, l => l.mortos_chegada), nCond = somaV(lotes, l => l.condenadas);
+  const meus = pes.filter(p => lotes.some(l => l.id === p.lote_id)), prod = somaV(meus, p => p.peso_kg), total = cent(somaV(lotes, l => custo(l).tot)), diar = cent(somaV(lotes, l => custo(l).diar)), ratL = cent(total - diar);
+  const okR = comPeso.filter(l => rend(l) != null && !foraFaixa(rend(l))), rendMes = okR.length ? 100 * somaV(okR, l => kg(l.id)) / somaV(okR, l => l.peso_liquido_kg) : null;
+  const todosPesados = lotes.every(l => kg(l.id) > 0), todosVivo = comPeso.length === lotes.length;
+  // rateio aberto por despesa: a parte do cooperado é proporcional às cabeças; o arredondamento fica na maior linha
+  const comp = [{ n:'Equipe fixa', v:Number(R.mensalistas || 0) }, ...D.cats.map(c => ({ n:c.nome, v:somaV(D.parc.filter(p => p.categoria_id === c.id)) }))].filter(x => x.v).sort((x, y) => y.v - x.v);
+  const baseR = somaV(comp, x => x.v); comp.forEach(x => { x.p = baseR ? cent(ratL * x.v / baseR) : 0; }); if (comp.length) comp[0].p = cent(comp[0].p + ratL - somaV(comp, x => x.p));
+  const porProd = {}; for (const p of meus) { const x = porProd[p.produto] = porProd[p.produto] || { r:0, c:0, v:0 }; x[p.conservacao === 'congelado' ? 'c' : 'r'] += Number(p.peso_kg); x.v += p.volumes || 0; }
+  const agrupa = (l, ch, val) => Object.entries(l.reduce((o, x) => { o[x[ch]] = (o[x[ch]] || 0) + Number(x[val]); return o; }, {})).sort((x, y) => y[1] - x[1]);
+  const enf = agrupa(D.conds, 'enfermidade', 'quantidade'), emb = agrupa(D.embm, 'embalagem_id', 'quantidade'), semDet = nCond - somaV(enf, x => x[1]);
+  const sec = (t, c) => papel ? `<h2>${t}</h2>${c}` : `<div class="card"><h2>${t}</h2><div class="scroll">${c}</div></div>`;
+  const tipo = c => (st.ref.tipos_ave.find(t => t.codigo === c) || {}).nome || c, rs = (v, d) => d ? 'R$ ' + num(v / d, 4) : '—', th = l => `<tr>${l.map(([t, n]) => `<th${n ? ' class="n"' : ''}>${t}</th>`).join('')}</tr>`;
+  const td = l => l.map(v => `<td class="n">${v}</td>`).join('');
+  const kpi = (r, v, g) => `<div class="kpi${g ? ' big' : ''}"><small>${r}</small><b>${v}</b></div>`;
+  const resumo = [['Lotes abatidos', num(lotes.length)], ['Aves recebidas', num(nRec)], ['Mortas na chegada', num(nMor)], ['Condenadas (SIE)', num(nCond)], ['Cabeças pagantes', num(cab)],
+    ['Peso vivo', vivo ? num(vivo) + ' kg' : '—'], ['Peso médio por ave', vivo ? num(vivo / somaV(comPeso, recebidas), 2) + ' kg' : '—'], ['Produção pesada', num(prod, 1) + ' kg'], ['Rendimento', rendMes == null ? '—' : num(rendMes, 1) + '%']];
+  const valores = [['Valor a cobrar no mês', brl(total)], ['Por cabeça', rs(total, cab)], ['Por kg vivo', todosVivo ? rs(total, vivo) : '—'], ['Por kg produzido', todosPesados ? rs(total, prod) : '—']];
+  const cards = l => papel ? `<table><tr>${l.map(x => `<td style="white-space:normal;font-size:11px">${x[0]}<br><b style="font-size:14px">${x[1]}</b></td>`).join('')}</tr></table>` : `<div class="kpis">${l.map((x, i) => kpi(x[0], x[1], l === valores && !i)).join('')}</div>`;
+  const cod = l => esc(l.codigo) + (grupo(l).length > 1 ? ' *' : '');
+  return (papel ? `<div style="display:flex;gap:16px;align-items:center"><img src="logo-copaf.jpg" alt="COPAF" style="height:70px"><div><b style="font-size:15px">Relatório de produção e custo do cooperado</b><br>${cnpjDoc()}<br>${MESES[m - 1]} de ${a} · Abatedouro<br>Cooperado: <b>${esc(nomeDe('cooperados', D.coop))}</b></div></div>
+      ${R.fechada ? '' : '<p class="previa">PRÉVIA · mês ainda não fechado: o valor muda até o fechamento</p>'}` : '')
+  + sec(`Valor a cobrar${R.fechada ? '' : ' (prévia)'}`, cards(valores))
+  + sec('Produção do mês', cards(resumo))
+  + sec('Composição do valor', `<table>${th([['Item'], ['Custo total do abatedouro no mês', 1], ['Parte do cooperado', 1], ['Por cabeça', 1]])}
+      <tr><td>Mão de obra diarista (dias de abate)</td>${td([brl(R.diaristas), brl(diar), rs(diar, cab)])}</tr>
+      ${comp.map(x => `<tr><td>${esc(x.n)}</td>${td([brl(x.v), brl(x.p), rs(x.p, cab)])}</tr>`).join('')}
+      <tr class="tot"><td><b>Total</b></td>${td([brl(Number(R.diaristas || 0) + baseR), brl(total), rs(total, cab)].map(x => `<b>${x}</b>`))}</tr></table>
+      <p class="mut" style="font-size:11px">Diaristas: o custo de cada dia de abate dividido pelas cabeças do dia. Demais itens: o custo do mês dividido pelas ${num(R.cabecas)} cabeças abatidas no mês; o cooperado teve ${num(cab)}${Number(R.cabecas) ? ` (${num(100 * cab / R.cabecas, 1)}%)` : ''}.</p>`)
+  + sec('Custo de cada lote', `<table>${th([['Data'], ['Lote'], ['Cabeças', 1], ['Diaristas', 1], ['Rateio do mês', 1], ['Valor do lote', 1], ['R$/cabeça', 1], ['R$/kg vivo', 1]])}
+      ${lotes.map(l => { const c = custo(l); return `<tr><td>${dataBR(l.data)}</td><td>${esc(l.codigo)}</td>${td([num(l.cabecas_pagantes), brl(c.diar), brl(c.rat), `<b>${brl(c.tot)}</b>`, l.cabecas_pagantes ? num(c.tot / l.cabecas_pagantes, 4) : '—', l.peso_liquido_kg > 0 ? num(c.tot / l.peso_liquido_kg, 4) : '—'])}</tr>`; }).join('')}
+      <tr class="tot"><td colspan="2"><b>Total</b></td>${td([num(cab), brl(diar), brl(ratL), `<b>${brl(total)}</b>`, cab ? num(total / cab, 4) : '—', todosVivo && vivo ? num(total / vivo, 4) : '—'])}</tr></table>`)
+  + sec('Produção de cada lote', `<table${papel ? ' style="font-size:11px"' : ''}>${th([['Data'], ['Lote'], ['Tipo de ave'], ['Origem'], ['GTA'], ['Recebidas', 1], ['Mortas', 1], ['Condenadas', 1], ['Pagantes', 1], ['Peso vivo (kg)', 1], ['Peso médio', 1], ['Produção (kg)', 1], ['Rendimento', 1]])}
+      ${lotes.map(l => { const r = rend(l); return `<tr><td>${dataBR(l.data)}</td><td>${cod(l)}</td><td>${esc(tipo(l.tipo_ave))}</td><td style="white-space:normal">${esc(l.municipio_origem || '—')}</td><td style="white-space:normal">${esc(l.gta || '—').replace(/\//g, '/<wbr>')}</td>${td([num(recebidas(l)), num(l.mortos_chegada), num(l.condenadas), num(l.cabecas_pagantes), l.peso_liquido_kg > 0 ? num(l.peso_liquido_kg) : '—', l.peso_liquido_kg > 0 && recebidas(l) ? num(l.peso_liquido_kg / recebidas(l), 2) : '—', kg(l.id) ? num(kg(l.id), 1) : '—', r == null ? '—' : num(r, 1) + '%' + (foraFaixa(r) ? ' !' : '')])}</tr>`; }).join('')}
+      <tr class="tot"><td colspan="5"><b>Total</b></td>${td([num(nRec), num(nMor), num(nCond), num(cab), vivo ? num(vivo) : '—', vivo ? num(vivo / somaV(comPeso, recebidas), 2) : '—', num(prod, 1), rendMes == null ? '—' : num(rendMes, 1) + '%'])}</tr></table>
+      ${lotes.some(l => grupo(l).length > 1) ? '<p class="mut" style="font-size:11px">* Pesagem de saída conjunta com outro lote: o peso foi dividido pela proporção de cabeças pagantes e o rendimento é o do grupo.</p>' : ''}
+      ${lotes.some(l => foraFaixa(rend(l))) ? `<p class="mut" style="font-size:11px">! Rendimento fora da faixa de ${FAIXA_REND[0]}% a ${FAIXA_REND[1]}%: lote fora do cálculo do rendimento do mês. Confira os pesos.</p>` : ''}`)
+  + sec('Produção por produto', !meus.length ? '<p class="mut">Nenhuma pesagem de saída lançada.</p>' : `<table>${th([['Produto'], ['Resfriado (kg)', 1], ['Congelado (kg)', 1], ['Volumes', 1], ['Total (kg)', 1], ['% da produção', 1]])}
+      ${Object.entries(porProd).sort((x, y) => y[1].r + y[1].c - x[1].r - x[1].c).map(([c, x]) => `<tr><td>${esc(nomeProduto(c))}</td>${td([x.r ? num(x.r, 1) : '—', x.c ? num(x.c, 1) : '—', x.v ? num(x.v) : '—', num(x.r + x.c, 1), num(100 * (x.r + x.c) / prod, 1) + '%'])}</tr>`).join('')}
+      <tr class="tot"><td><b>Total</b></td>${td([num(somaV(Object.values(porProd), x => x.r), 1), num(somaV(Object.values(porProd), x => x.c), 1), num(somaV(Object.values(porProd), x => x.v) || null), num(prod, 1), '100%'])}</tr></table>`)
+  + (nCond || enf.length ? sec('Condenações por enfermidade', `<table>${th([['Enfermidade'], ['Aves', 1]])}${enf.map(([e, n]) => `<tr><td>${esc(e)}</td>${td([num(n)])}</tr>`).join('')}${semDet > 0 ? `<tr><td>Sem detalhamento</td>${td([num(semDet)])}</tr>` : ''}<tr class="tot"><td><b>Total</b></td>${td([num(Math.max(nCond, somaV(enf, x => x[1])))])}</tr></table>`) : '')
+  + (emb.length ? sec('Embalagens utilizadas', `<table>${th([['Embalagem'], ['Quantidade', 1]])}${emb.map(([id, n]) => `<tr><td>${esc((D.embs.find(e => e.id === Number(id)) || {}).nome || '—')}</td>${td([num(n)])}</tr>`).join('')}</table>`) : '')
+  + (papel ? `<p style="font-size:11px">Emitido em ${new Date().toLocaleString('pt-BR')}.</p>` : '');
+}
+async function telaProdCoop() {
+  const mes = st.prodMes = st.prodMes || hoje().slice(0, 7);
+  const todos = await q(sb.from('lotes').select('*').gte('data', mes + '-01').lt('data', fimMes(mes)).order('data').order('ordem'));
+  const coops = [...new Set(todos.map(l => l.cooperado_id))].map(id => [id, nomeDe('cooperados', id).trim()]).sort((x, y) => x[1].localeCompare(y[1], 'pt-BR'));
+  const coop = coops.some(c => c[0] === st.prodCoop) ? st.prodCoop : null, D = coop ? await dadosProdCoop(mes, coop, todos) : null, fechado = D && D.rat.fechada, pend = [];
+  if (D) {
+    const sem = (t, f) => { const n = D.lotes.filter(f).length; if (n) pend.push(`${n} lote(s) ${t}`); };
+    sem('não finalizado(s)', l => l.status !== 'finalizado'); sem('sem peso de entrada', l => !(l.peso_liquido_kg > 0)); sem('sem pesagem de saída', l => !D.pes.some(p => p.lote_id === l.id));
+    for (const n of ['Energia elétrica', 'Água']) { const c = D.cats.find(x => x.nome === n); if (c && !D.parc.some(p => p.categoria_id === c.id)) pend.push(`nenhuma despesa de ${n.toLowerCase()} com referência no mês`); }
+    // diárias de dia sem cabeças não entram no custo de nenhum lote
+    for (const v of D.vdia.filter(x => !Number(x.cabecas_dia) && Number(x.custo_diaristas))) pend.push(`${brl(v.custo_diaristas)} de diárias em ${dataBR(v.data)}, dia sem abate: esse valor não é cobrado de nenhum cooperado`);
+  }
+  main.innerHTML = abasRel() + `<div class="card row"><label>Mês <input type="month" id="rpMes" value="${mes}"></label>
+      <label>Cooperado <select id="rpCoop"><option value="">${coops.length ? 'Escolha o cooperado' : 'Nenhum lote no mês'}</option>${coops.map(([id, n]) => `<option value="${id}" ${id === coop ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
+      ${D ? `<span class="tag ${fechado ? 'ok' : ''}">${fechado ? 'Mês fechado' : 'Mês em aberto'}</span><button class="b" id="rpImp">Imprimir / PDF</button>` : ''}</div>
+    ${!D ? `<div class="card mut">${coops.length ? 'Escolha o cooperado para ver a produção e o custo dele no mês.' : 'Nenhum lote lançado neste mês.'}</div>`
+      : `${!fechado || pend.length ? `<div class="card aviso">${fechado ? '' : '<b>Valor provisório:</b> o mês ainda não foi fechado. Cobre o cooperado só depois do Fechamento mensal, quando o custo fica gravado. '}${pend.length ? `Confira: ${pend.join('; ')}.` : ''}</div>` : ''}${htmlProdCoop(D)}`}`;
+  $('#rpMes').onchange = e => { if (e.target.value) { st.prodMes = e.target.value; render(); } };
+  $('#rpCoop').onchange = e => { st.prodCoop = Number(e.target.value) || null; render(); };
+  if (D) $('#rpImp').onclick = () => { $('#rel').innerHTML = htmlProdCoop(D, true); imprimir('@page { size:A4 landscape; margin:10mm }'); };
+}
+
 // ───────── RELATÓRIOS DO SIE ─────────
 const ENFERMIDADES = ['Aerossaculite', 'Artrite', 'Ascite', 'Aspecto repugnante', 'Caquexia', 'Celulite', 'Colibacilose', 'Contaminação', 'Contusão / fratura', 'Dermatose', 'Escaldagem excessiva', 'Má sangria', 'Neoplasia', 'Salpingite', 'Septicemia'];
 const MESES = ['JANEIRO', 'FEVEREIRO', 'MARÇO', 'ABRIL', 'MAIO', 'JUNHO', 'JULHO', 'AGOSTO', 'SETEMBRO', 'OUTUBRO', 'NOVEMBRO', 'DEZEMBRO'];
@@ -2073,7 +2172,7 @@ async function telaSie() {
   const linhasOc = ocorr.map(({ c, l }) => `<tr><td>${dataBR(l.data)}</td><td>${esc(nomeDe('cooperados', l.cooperado_id))}</td><td>${esc(l.propriedade)}</td><td>${esc(l.municipio_origem)}</td><td>${esc(l.uf_origem)}</td><td>${esc(c.enfermidade)}</td><td>${esc(E.especie || '')}</td><td></td><td></td><td class="n">${num(c.quantidade)}</td><td>${esc(E.municipio_abate || '')}</td></tr>`).join('');
   const cabMapa = '<tr><th>DATA</th><th>ESPÉCIE</th><th>NOME DO PRODUTOR</th><th>MUNICÍPIO</th><th>GTA</th><th>Nº DE AVES</th></tr>';
   const cabOc = '<tr><th>DATA ABATE</th><th>PROPRIETÁRIO</th><th>PROPRIEDADE</th><th>MUNICÍPIO DE ORIGEM DOS ANIMAIS</th><th>UF</th><th>ENFERMIDADE DIAGNOSTICADA</th><th>ESPÉCIE</th><th>M</th><th>F</th><th>TOTAL</th><th>MUNICÍPIO EM QUE OS ANIMAIS FORAM ABATIDOS</th></tr>';
-  main.innerHTML = `<div class="card row"><label>Mês <input type="month" id="sMes" value="${mes}"></label>
+  main.innerHTML = abasRel() + `<div class="card row"><label>Mês <input type="month" id="sMes" value="${mes}"></label>
       <button class="b" id="bMapa" ${lotes.length ? '' : 'disabled'}>Imprimir Mapa de Abate</button>
       <button class="b" id="bOcorr" ${lotes.length ? '' : 'disabled'}>Imprimir Ocorrências Sanitárias</button></div>
     ${semGta || semMun || semDet ? `<div class="card aviso">Pendências para os relatórios deste mês: ${[semGta ? semGta + ' lote(s) sem número de GTA' : '', semMun ? semMun + ' lote(s) sem município de origem' : '', semDet ? semDet + ' lote(s) com condenadas sem detalhar a enfermidade' : ''].filter(Boolean).join('; ')}. Complete em Dia de produção (editar o lote ou "condenações").</div>` : ''}
@@ -2149,7 +2248,7 @@ const F_ESTAB = [{ k:'razao_social', label:'Razão social' }, { k:'sigla', label
   { k:'registro_crmv', label:'Registro no CRMV' }, { k:'endereco', label:'Endereço (Unidade I · escritório)' }, { k:'endereco_industrial', label:'Endereço da unidade industrial' }, { k:'municipio_abate', label:'Município de abate' }, { k:'uf', label:'UF' }, { k:'ulsav', label:'ULSAV' },
   { k:'especie', label:'Espécie (como sai nos relatórios)' }, { k:'rt_nome', label:'Responsável técnico' }, { k:'rt_titulo', label:'Título do responsável técnico' }, { k:'rt_crmv', label:'CRMV do responsável técnico' }];
 function telaEstab() {
-  main.innerHTML = abasCad() + `<div class="card"><h2>Dados do estabelecimento</h2><p class="mut">Usados no cabeçalho do Mapa de Abate e no relatório de Ocorrências Sanitárias.</p>
+  main.innerHTML = abasCad() + `<div class="card"><h2>Dados do estabelecimento</h2><p class="mut">Usados no cabeçalho de todos os documentos: recibos, relatórios, pedidos, romaneios e Mapa de Abate.</p>
     <form id="fEst"><div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(260px,1fr))">${campos(F_ESTAB, st.ref.estab)}</div><p><button class="b">Salvar</button></p></form></div>`;
   $('#fEst').onsubmit = async e => { e.preventDefault(); try { await q(sb.from('estabelecimento').upsert({ id:1, ...ler(e.target, F_ESTAB) })); await carregarRef(); render(); } catch (er) { falha(er); } };
   main.onclick = e => { if (e.target.dataset.cad) { st.cad = e.target.dataset.cad; render(); } };
@@ -2254,6 +2353,7 @@ function telaSobre() {
         <li>pesagem de saída por produto e rendimento do lote;</li>
         <li>câmara fria, embalagens e romaneios de retirada;</li>
         <li>etiquetas com código de barras e relatórios para o SIE;</li>
+        <li>relatório de produção e custo por cooperado, para a cobrança do mês;</li>
         <li>despesas, caixa, fechamento mensal e controle de pagamento dos diaristas.</li></ul></div>
     <div class="card"><h2>Informações</h2><dl>
       <dt>Licenciado para</dt><dd>COPAF – Cooperativa Paraibana de Avicultura e Agricultura Familiar</dd>
@@ -2269,7 +2369,7 @@ async function render() {
   if (st.tab === 'painel' && !vePainel()) st.tab = 'dia';
   document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === st.tab));
   main.onclick = null; main.onchange = null; main.onmousemove = null; main.onmouseleave = null;
-  try { await ({ dia:telaDia, painel:telaPainel, mes:telaMes, cam:telaCam, sie:telaSie, emb:telaEmb, desp:telaDesp, cad:telaCad, usu:telaUsuarios, sobre:telaSobre })[st.tab](); }
+  try { await ({ dia:telaDia, painel:telaPainel, mes:telaMes, cam:telaCam, sie:telaRel, emb:telaEmb, desp:telaDesp, cad:telaCad, usu:telaUsuarios, sobre:telaSobre })[st.tab](); }
   catch (e) { main.innerHTML = `<div class="card"><p class="msg">Erro ao carregar: ${esc(e.message)}</p></div>`; }
 }
 $('#nav').onclick = e => { if (e.target.dataset.tab) { st.tab = e.target.dataset.tab; render(); } };
